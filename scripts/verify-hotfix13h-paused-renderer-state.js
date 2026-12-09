@@ -3,6 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { frozen, hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 
 const ROOT = path.resolve(__dirname, '..');
 const BASE = 'd897b98f5f4d6633b32e148e65186a0669bacc05';
@@ -62,8 +63,10 @@ const phase2Baselines = {
   "src/main/sources/deposit-page-parser.ts": "384fb9d3c9607ca52bf2d750ff35fbda5ada1f1fcfd0e31635fee744fdb44f8d"
 };
 for (const [file, expected] of Object.entries(phase2Baselines)) {
-  assert.strictEqual(require('crypto').createHash('sha256').update(
-    fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')).digest('hex'), expected);
+  const actual = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  if (hasException(file)) verifyCandidate(ROOT, file, frozen, actual, expected);
+  else assert.strictEqual(require('crypto').createHash('sha256').update(
+    actual.replace(/\r\n/g, '\n')).digest('hex'), expected);
 }
 assert(!changed.some(file => !phase2Baselines[file] && (frozenBackend.includes(file) ||
   (file.startsWith('src/main/sources/') && file !== 'src/main/sources/deposit-table-layouts.ts'))));

@@ -12,7 +12,9 @@ import { getLogger } from './logger-service';
 import { profileTag, diagnosticCode, diagnosticCount, diagnosticError } from '../../utils/safe-diagnostics';
 import { AppConfig } from '../../types/config';
 import { PendingExportRecovery, PendingRecoveryResult } from './pending-export-recovery';
-import type { SourceAdapter } from '../sources/source-adapter';
+import type { SourceAdapter, SourceScanRequest } from '../sources/source-adapter';
+import { endSpan, observe, pageProfile, startSpan, type PageMeasurement,
+  type PagePerformance, type ProfilePerformance } from '../diagnostics/page-performance';
 import { LegacyBrowserSourceAdapter } from '../sources/legacy-browser-source-adapter';
 import { FastHttpSourcePool } from '../sources/fast-http-source-pool';
 import { SourceModeSelector } from '../sources/source-mode-selector';
@@ -45,6 +47,7 @@ export class MonitoringEngine {
   private centralIngestService: CentralIngestService;
   private failurePolicy = new MonitoringFailurePolicy();
   private pauseReason: string | null = null;
+  private performanceRun?: string;
   /**
    * Resume Marker — short KEY_ID (8-char upper-case fingerprint) of the
    * newest transaction confirmed as exported to Google Sheets. Persisted
@@ -105,6 +108,7 @@ export class MonitoringEngine {
     private googleSheetsService: GoogleSheetsService,
     private configManager: ConfigManager,
     sourceAdapter?: SourceAdapter,
+    private readonly pagePerformance?: PagePerformance,
   ) {
     this.sourceAdapterOverride = sourceAdapter;
     if (!sourceAdapter) {
@@ -242,6 +246,8 @@ export class MonitoringEngine {
     
     this.panelUrl = panelUrl;
     this.isRunning = true;
+    const diagnostics = this.pagePerformance;
+    if (diagnostics) this.performanceRun = observe(() => diagnostics.id());
     this.pauseReason = null;
     this.failurePolicy.reset();
 
@@ -486,6 +492,10 @@ export class MonitoringEngine {
       getLogger().info('Incremental monitoring — scan stops at the first page where every row is already in SQLite.');
     }
     
+    const diagnostics = this.pagePerformance;
+    const run = this.performanceRun;
+    const cycle = diagnostics && run ? observe(() => diagnostics.id()) : undefined;
+    const batched = diagnostics && normalizeExportStrategy(this.config?.monitoring.exportStrategy) !== 'PER_PAGE';
     let nextFilterIndex = 0;
     let groupAbortRequested = false;
     let fatalError: any = null;
@@ -495,7 +505,9 @@ export class MonitoringEngine {
         if (index >= filters.length) return;
         const filter = filters[index];
         try {
-          await this.processFilter(filter, cycleSource, () => groupAbortRequested);
+          const profile = diagnostics && run && cycle
+            ? observe(() => diagnostics.profile(run, cycle, batched === true)) : undefined;
+          await this.processFilter(filter, cycleSource, () => groupAbortRequested, profile);
           appliedProfileCount++;
         } catch (error: any) {
           if (error && error.isProfileUnavailable) {
@@ -599,6 +611,7 @@ export class MonitoringEngine {
     filter: FilterProfile,
     source: SourceAdapter = this.sourceAdapterOverride!,
     groupShouldStop: () => boolean = () => false,
+    diagnostics?: ProfilePerformance,
   ): Promise<void> {
     const filterStartedAt = Date.now();
     // Propagate the manual-date preference from config into the service.
@@ -614,14 +627,18 @@ export class MonitoringEngine {
     // Sync Mode where every row is new by definition.
     const initialSyncMode = this.config?.features.initialSyncMode === true;
     const duplicateCheck = (raw: RawTransaction): boolean => {
-        const fp = this.fingerprintGen.generate(raw);
+        const timing = diagnostics?.current;
+      const started = startSpan(timing);
+      let fp: string;
+      try { fp = this.fingerprintGen.generate(raw); }
+      finally { endSpan(timing, 'fingerprint', started); }
         return this.processedInCycle.has(fp) || this.isDuplicate(fp);
     };
     
     const maxPages = this.config?.monitoring.maxPageScan || 10;
     const perPage = normalizeExportStrategy(this.config?.monitoring.exportStrategy) === 'PER_PAGE';
     let bufferedThisFilter = 0;
-    const result = await source.scan({
+    const request: SourceScanRequest = {
       filter,
       manualDateMode,
       maxPages,
@@ -635,25 +652,32 @@ export class MonitoringEngine {
         let accepted = 0;
         for (const raw of page.transactions) {
           if (!this.isRunning) break;
-          if (await this.processTransaction(raw, filter, true) === 'ACCEPTED') accepted++;
+          if (await this.processTransaction(raw, filter, true, diagnostics?.current) === 'ACCEPTED') accepted++;
         }
         bufferedThisFilter += accepted;
         if (accepted > 0) await this.drainDurablePending();
       } : undefined,
-    });
-    
-    // PATCH 12 — Process every collected transaction FIRST, regardless of
-    // termination reason. Losing already-scanned rows because the pager
-    // couldn't advance past the actual last page is the exact production
-    // bug this patch fixes. `navigationFailure` remains reserved for
-    // genuine DOM/browser failures (see PageScanner classification).
-    if (!perPage) {
-      for (const raw of result.transactions) {
-        if (!this.isRunning) break;
-        if (await this.processTransaction(raw, filter) === 'ACCEPTED') bufferedThisFilter++;
+    };
+    let result: Awaited<ReturnType<SourceAdapter['scan']>>;
+    try {
+      result = diagnostics ? await pageProfile.run(diagnostics, () => source.scan(request)) : await source.scan(request);
+
+      // PATCH 12 — Process every collected transaction FIRST, regardless of
+      // termination reason. Losing already-scanned rows because the pager
+      // couldn't advance past the actual last page is the exact production
+      // bug this patch fixes. `navigationFailure` remains reserved for
+      // genuine DOM/browser failures (see PageScanner classification).
+      if (!perPage) {
+        for (const raw of result.transactions) {
+          if (!this.isRunning) break;
+          if (await this.processTransaction(raw, filter, false, diagnostics && observe(() => diagnostics.nextBatchedRow())) === 'ACCEPTED') bufferedThisFilter++;
+        }
       }
+
+    } finally {
+      if (diagnostics) observe(() => diagnostics.publish());
     }
-    
+
     // PATCH 12 — Pagination Summary. Emitted once per filter after every
     // collected row has been handed off to the pipeline, so the operator
     // can distinguish End Of Pagination from a real navigation failure and
@@ -695,11 +719,20 @@ export class MonitoringEngine {
     raw: RawTransaction,
     filter: FilterProfile,
     suppressBatchTrigger = false,
+    timing?: PageMeasurement,
   ): Promise<TransactionOutcome> {
     this.cycleCounters.parsed++;
     
     this.setState('VALIDATING');
-    const result = await this.centralIngestService.ingest(raw, filter.name);
+    let result: Awaited<ReturnType<CentralIngestService['ingest']>>;
+    try {
+      result = timing ? await this.centralIngestService.ingest(raw, filter.name, timing)
+        : await this.centralIngestService.ingest(raw, filter.name);
+    } catch (error) {
+      if (timing) observe(() => timing.processingFailed());
+      throw error;
+    }
+    if (timing) observe(() => timing.ingest(result.status));
 
     if (result.status === 'REJECTED') {
       this.cycleCounters.rejected++;

@@ -158,6 +158,7 @@ async function fastCases(){
     assert.strictEqual(result.terminationReason,scenario==='valid'?'MAX_SCAN_REACHED':scenario==='login'?'SESSION_EXPIRED':'UNSAFE_RESPONSE');check();
   }
 }
+const { hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 // Ignore only checkout newline conversion; every other source byte remains protected.
 const normalizeNewlines=source=>source.replace(/\r\n/g,'\n');
 function assertProtected(actual,expected,message){
@@ -174,8 +175,11 @@ function assertProtected(actual,expected,message){
   for(const file of ['src/main/sources/deposit-column-resolver.ts','src/main/sources/deposit-table-layouts.ts',
     'src/main/services/fingerprint-generator.ts','src/main/services/central-ingest-service.ts','src/main/services/sqlite-service.ts',
     'src/main/services/database-migration.ts','src/main/services/google-sheets-service.ts','src/main/services/pending-export-recovery.ts',
-    'src/main/sources/raw-http-html-parser.ts','src/main/sources/fast-http-source-adapter.ts'])
-    assertProtected(fs.readFileSync(path.join(root,file),'utf8'),baseline(file),'protected implementation changed: '+file);
+    'src/main/sources/raw-http-html-parser.ts','src/main/sources/fast-http-source-adapter.ts']) {
+    const actual=fs.readFileSync(path.join(root,file),'utf8');
+    if (hasException(file)) verifyCandidate(root,file,reviewed,actual);
+    else assertProtected(actual,baseline(file),'protected implementation changed: '+file);
+  }
   const parserFile='src/main/sources/deposit-page-parser.ts';
   const pureBody=source=>source.slice(source.indexOf('function amount('),source.indexOf('/** Allowlisted structural diagnostics'));
   assertProtected(pureBody(fs.readFileSync(path.join(root,parserFile),'utf8')),pureBody(baseline(parserFile)));

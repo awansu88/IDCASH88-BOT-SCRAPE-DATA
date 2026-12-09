@@ -1,3 +1,4 @@
+import { endSpan, observe, pageProfile, startSpan } from '../diagnostics/page-performance';
 import { Page } from 'playwright';
 import { RawTransaction } from '../../types/transaction';
 import { FilterProfile } from '../../types/filter-profile';
@@ -86,6 +87,7 @@ export class PageScanner {
     let terminationReason: ScanTerminationReason = 'END_OF_PAGINATION';
     let lastPageScanned = 0;
     let scanned = 0;
+    const diagnostics = pageProfile.getStore();
     
     logger.info(`Starting scan for profileTag=${profileTag(filter.name)} (maxPageScan=${maxPages})`);
     
@@ -106,151 +108,167 @@ export class PageScanner {
       const currentBrowserPage = domPage ?? urlPage ?? 1;
       logger.info(`Scanning page ${currentBrowserPage}`);
       
-      // Parse rows
-      const parse = await this.htmlMapper.parseCurrentPage();
-      if (parse.trusted !== true) {
-        // Reject the entire current page BEFORE duplicate checks, onPage, or navigation.
-        // Earlier trusted pages stay in the aggregate/durable handoff contract.
-        logger.warn(`Untrusted deposit page=${currentBrowserPage} ${JSON.stringify(depositDiagnostics(parse, { pageNumber: currentBrowserPage, profileId: filter.id || filter.name }))}`);
-        navigationFailure = true;
-        terminationReason = parse.snapshotFailed ? 'BROWSER_FAILURE'
-          : parse.classification === RawHttpResponseClassification.LOGIN_PAGE ? 'SESSION_EXPIRED' : 'UNSAFE_RESPONSE';
-        break;
-      }
-      logger.info(`Rows found on page ${currentBrowserPage}: ${parse.transactions.length}`);
-      
-      // Diagnostic block: Table
-      logger.diag(
-        [
-          '--------------------------------------------------',
-          'TABLE DIAGNOSTIC',
-          `Profile Tag   : ${profileTag(filter.name)}`,
-          `URL Available : ${Boolean(currentUrl)}`,
-          `Current Page  : ${currentBrowserPage}`,
-          `URL Page      : ${urlPage ?? '(no marker)'}`,
-          `DOM Page      : ${domPage ?? '(not found)'}`,
-          `Rows Detected : ${parse.rowsDetected}`,
-          `Rows Parsed   : ${parse.transactions.length}`,
-          `Rows Rejected : ${parse.rejections.length}`,
-          '--------------------------------------------------'
-        ].join('\n')
-      );
-      
-      // Per-row rejection diagnostics
-      for (const rej of parse.rejections) {
+      if (diagnostics) observe(() => diagnostics.begin('LEGACY', currentBrowserPage));
+      const timing = diagnostics?.current;
+      let pageOutcome: ScanTerminationReason | 'CONTINUE' | 'ERROR' = 'ERROR';
+      try {
+        // Parse rows
+        const parseStarted = startSpan(timing);
+        let parse: Awaited<ReturnType<HTMLMapper['parseCurrentPage']>>;
+        try { parse = await this.htmlMapper.parseCurrentPage(); }
+        finally { endSpan(timing, 'parse', parseStarted); }
+        if (parse.trusted !== true) {
+          // Reject the entire current page BEFORE duplicate checks, onPage, or navigation.
+          // Earlier trusted pages stay in the aggregate/durable handoff contract.
+          logger.warn(`Untrusted deposit page=${currentBrowserPage} ${JSON.stringify(depositDiagnostics(parse, { pageNumber: currentBrowserPage, profileId: filter.id || filter.name }))}`);
+          navigationFailure = true;
+          terminationReason = parse.snapshotFailed ? 'BROWSER_FAILURE'
+            : parse.classification === RawHttpResponseClassification.LOGIN_PAGE ? 'SESSION_EXPIRED' : 'UNSAFE_RESPONSE';
+          pageOutcome = terminationReason;
+          break;
+        }
+        logger.info(`Rows found on page ${currentBrowserPage}: ${parse.transactions.length}`);
+
+        // Diagnostic block: Table
         logger.diag(
           [
             '--------------------------------------------------',
-            `Row #${rej.rowIndex}`,
-            'Rejected',
-            'Reason:',
-            rej.reason,
+            'TABLE DIAGNOSTIC',
+            `Profile Tag   : ${profileTag(filter.name)}`,
+            `URL Available : ${Boolean(currentUrl)}`,
+            `Current Page  : ${currentBrowserPage}`,
+            `URL Page      : ${urlPage ?? '(no marker)'}`,
+            `DOM Page      : ${domPage ?? '(not found)'}`,
+            `Rows Detected : ${parse.rowsDetected}`,
+            `Rows Parsed   : ${parse.transactions.length}`,
+            `Rows Rejected : ${parse.rejections.length}`,
             '--------------------------------------------------'
           ].join('\n')
         );
-      }
-      
-      // Every scanned transaction is returned. The engine remains
-      // responsible for the full pipeline (Essential Field Check →
-      // fingerprint → dup → buffer). The scanner uses the same duplicate
-      // predicate ONLY to detect the "100% duplicate page" stop.
-      let newOnPage = 0;
-      let duplicateOnPage = 0;
-      for (const transaction of parse.transactions) {
-        const dup = this.isDuplicate ? this.isDuplicate(transaction) : false;
-        if (dup) duplicateOnPage++; else newOnPage++;
-        allTransactions.push(transaction);
-      }
-      // First page where every parsed row is already known → stop.
-      // A page with zero parsed rows (all rejected / empty result) does
-      // NOT trigger the stop — we keep walking until we actually see a
-      // fully duplicated page of real transactions.
-      const stopByDuplicatePage =
-        this.isDuplicate !== null &&
-        parse.transactions.length > 0 &&
-        newOnPage === 0;
-      if (stopByDuplicatePage) {
-        logger.info(
-          '\n========== SCAN TERMINATION (100% duplicate page) ==========\n' +
-          `  Page              : ${currentBrowserPage}\n` +
-          `  Rows on Page      : ${parse.transactions.length}\n` +
-          `  New Transactions  : 0\n` +
-          `  Duplicates        : ${duplicateOnPage}\n` +
-          `  Result            : STOP — first fully duplicated page reached\n` +
-          '============================================================'
-        );
-      } else {
-        logger.info(
-          `Page ${currentBrowserPage} — new=${newOnPage}, duplicate=${duplicateOnPage} (continue scan)`
-        );
-      }
-      
-      const pageStats: PageStats = {
-        pageNumber: currentBrowserPage,
-        rowsDetected: parse.rowsDetected,
-        rowsParsed: parse.transactions.length,
-        rowsRejected: parse.rejections.length,
-        duplicate: duplicateOnPage, buffered: 0, exported: 0
-      };
-      perPage.push(pageStats);
-      scanned++;
-      lastPageScanned = currentBrowserPage;
 
-      await onPage?.({ pageNumber: currentBrowserPage, transactions: parse.transactions, stats: pageStats });
-      
-      if (stopByDuplicatePage) {
-        terminationReason = 'FULL_DUPLICATE_PAGE';
-        break;
-      }
-      
-      // Second stop-check: don't spend time navigating to the next page if
-      // the operator hit Stop while we were parsing.
-      if (this.shouldStop()) {
-        logger.info(`Stop requested — exiting scan after ${scanned} page(s), skipping pagination.`);
-        terminationReason = 'STOP_REQUESTED';
-        break;
-      }
-      
-      // Respect the configured maxPageScan explicitly: never click Next past
-      // the operator-set limit (Bug #2).
-      if (scanned >= maxPages) {
-        logger.info(`Reached maxPageScan=${maxPages} — stopping pagination.`);
-        terminationReason = 'MAX_SCAN_REACHED';
-        break;
-      }
-      
-      // Check for a valid, enabled Next anchor scoped to the pagination widget.
-      const hasNext = await this.hasNextPage(currentBrowserPage);
-      if (!hasNext) {
-        logger.info('No more pages — end of pagination reached.');
-        terminationReason = 'END_OF_PAGINATION';
-        break;
-      }
-      
-      const expected = currentBrowserPage + 1;
-      logger.info(`Moving to page ${expected}`);
-      
-      // Navigate and verify against BOTH URL and DOM widget.
-      // PATCH 12 — navigateAndVerify may return a benign END_OF_PAGINATION
-      // signal (throw with `endOfPagination=true`) when the click did not
-      // advance the widget but there is no genuine browser failure. Only
-      // real DOM/browser disagreements are treated as navigation failures.
-      try {
-        await this.navigateAndVerify(currentUrl, currentBrowserPage, expected);
-      } catch (error: any) {
-        if (error && error.endOfPagination === true) {
-          logger.info(
-            `Pagination widget did not advance past page ${currentBrowserPage} — treating as End Of Pagination.`
+        // Per-row rejection diagnostics
+        for (const rej of parse.rejections) {
+          logger.diag(
+            [
+              '--------------------------------------------------',
+              `Row #${rej.rowIndex}`,
+              'Rejected',
+              'Reason:',
+              rej.reason,
+              '--------------------------------------------------'
+            ].join('\n')
           );
-          terminationReason = 'END_OF_PAGINATION';
+        }
+
+        // Every scanned transaction is returned. The engine remains
+        // responsible for the full pipeline (Essential Field Check →
+        // fingerprint → dup → buffer). The scanner uses the same duplicate
+        // predicate ONLY to detect the "100% duplicate page" stop.
+        let newOnPage = 0;
+        let duplicateOnPage = 0;
+        for (const transaction of parse.transactions) {
+          const dup = this.isDuplicate ? this.isDuplicate(transaction) : false;
+          if (dup) duplicateOnPage++; else newOnPage++;
+          allTransactions.push(transaction);
+        }
+        // First page where every parsed row is already known → stop.
+        // A page with zero parsed rows (all rejected / empty result) does
+        // NOT trigger the stop — we keep walking until we actually see a
+        // fully duplicated page of real transactions.
+        const stopByDuplicatePage =
+          this.isDuplicate !== null &&
+          parse.transactions.length > 0 &&
+          newOnPage === 0;
+        if (stopByDuplicatePage) {
+          logger.info(
+            '\n========== SCAN TERMINATION (100% duplicate page) ==========\n' +
+            `  Page              : ${currentBrowserPage}\n` +
+            `  Rows on Page      : ${parse.transactions.length}\n` +
+            `  New Transactions  : 0\n` +
+            `  Duplicates        : ${duplicateOnPage}\n` +
+            `  Result            : STOP — first fully duplicated page reached\n` +
+            '============================================================'
+          );
+        } else {
+          logger.info(
+            `Page ${currentBrowserPage} — new=${newOnPage}, duplicate=${duplicateOnPage} (continue scan)`
+          );
+        }
+
+        const pageStats: PageStats = {
+          pageNumber: currentBrowserPage,
+          rowsDetected: parse.rowsDetected,
+          rowsParsed: parse.transactions.length,
+          rowsRejected: parse.rejections.length,
+          duplicate: duplicateOnPage, buffered: 0, exported: 0
+        };
+        perPage.push(pageStats);
+        scanned++;
+        lastPageScanned = currentBrowserPage;
+
+        if (diagnostics) observe(() => diagnostics.trusted(parse.transactions.length, pageStats.rowsRejected,
+          this.isDuplicate ? duplicateOnPage : null));
+        const callbackStarted = onPage ? startSpan(timing) : undefined;
+        try { await onPage?.({ pageNumber: currentBrowserPage, transactions: parse.transactions, stats: pageStats }); }
+        finally { endSpan(timing, 'callback', callbackStarted); }
+
+        if (stopByDuplicatePage) {
+          pageOutcome = terminationReason = 'FULL_DUPLICATE_PAGE';
           break;
         }
-        logger.error(`Pagination failed while moving to page ${expected}`);
-        navigationFailure = true;
-        terminationReason = error && error.browserFailure === true
-          ? 'BROWSER_FAILURE'
-          : 'NAVIGATION_FAILURE';
-        break;
+
+        // Second stop-check: don't spend time navigating to the next page if
+        // the operator hit Stop while we were parsing.
+        if (this.shouldStop()) {
+          logger.info(`Stop requested — exiting scan after ${scanned} page(s), skipping pagination.`);
+          pageOutcome = terminationReason = 'STOP_REQUESTED';
+          break;
+        }
+
+        // Respect the configured maxPageScan explicitly: never click Next past
+        // the operator-set limit (Bug #2).
+        if (scanned >= maxPages) {
+          logger.info(`Reached maxPageScan=${maxPages} — stopping pagination.`);
+          pageOutcome = terminationReason = 'MAX_SCAN_REACHED';
+          break;
+        }
+
+        // Check for a valid, enabled Next anchor scoped to the pagination widget.
+        const hasNext = await this.hasNextPage(currentBrowserPage);
+        if (!hasNext) {
+          logger.info('No more pages — end of pagination reached.');
+          pageOutcome = terminationReason = 'END_OF_PAGINATION';
+          break;
+        }
+
+        const expected = currentBrowserPage + 1;
+        logger.info(`Moving to page ${expected}`);
+
+        // Navigate and verify against BOTH URL and DOM widget.
+        // PATCH 12 — navigateAndVerify may return a benign END_OF_PAGINATION
+        // signal (throw with `endOfPagination=true`) when the click did not
+        // advance the widget but there is no genuine browser failure. Only
+        // real DOM/browser disagreements are treated as navigation failures.
+        try {
+          await this.navigateAndVerify(currentUrl, currentBrowserPage, expected);
+        } catch (error: any) {
+          if (error && error.endOfPagination === true) {
+            logger.info(
+              `Pagination widget did not advance past page ${currentBrowserPage} — treating as End Of Pagination.`
+            );
+            pageOutcome = terminationReason = 'END_OF_PAGINATION';
+            break;
+          }
+          logger.error(`Pagination failed while moving to page ${expected}`);
+          navigationFailure = true;
+          pageOutcome = terminationReason = error && error.browserFailure === true
+            ? 'BROWSER_FAILURE'
+            : 'NAVIGATION_FAILURE';
+          break;
+        }
+        pageOutcome = 'CONTINUE';
+      } finally {
+        if (diagnostics) observe(() => diagnostics.finish(pageOutcome));
       }
     }
     

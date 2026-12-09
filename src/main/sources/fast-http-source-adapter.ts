@@ -9,6 +9,7 @@ import { RawHttpHtmlParser, RawHttpResponseClassification as Classification } fr
 import type { PageStats, ScanTerminationReason, SourceAdapter, SourceScanRequest, SourceScanResult } from './source-adapter';
 import { getLogger } from '../services/logger-service';
 import { depositDiagnostics } from './deposit-page-parser';
+import { endSpan, observe, pageProfile, startSpan } from '../diagnostics/page-performance';
 
 type FastHttpResponse = Pick<APIResponse, 'status' | 'url' | 'text'> & { headers?: () => Record<string, string> };
 export interface FastHttpRequestContext {
@@ -102,71 +103,97 @@ export class FastHttpSourceAdapter implements SourceAdapter {
     const perPage: PageStats[] = [];
     let pageNumber = 1;
     let nextUrl = firstRequest.url;
-    const result = (reason: ScanTerminationReason, failure = false): SourceScanResult => ({
-      transactions, perPage, navigationFailure: failure, terminationReason: reason,
-      lastPageScanned: perPage.length ? perPage[perPage.length - 1].pageNumber : 0,
-      configuredMaxPage: request.maxPages,
-    });
+    const diagnostics = pageProfile.getStore();
+    let pageOutcome: ScanTerminationReason | 'CONTINUE' | 'ERROR';
+    const result = (reason: ScanTerminationReason, failure = false): SourceScanResult => {
+      pageOutcome = reason;
+      return {
+        transactions, perPage, navigationFailure: failure, terminationReason: reason,
+        lastPageScanned: perPage.length ? perPage[perPage.length - 1].pageNumber : 0,
+        configuredMaxPage: request.maxPages,
+      };
+    };
 
     if (request.maxPages <= 0) return result('MAX_SCAN_REACHED');
     while (true) {
       if (request.shouldStop()) return result('STOP_REQUESTED');
-      let response: FastHttpResponse;
+      if (diagnostics) observe(() => diagnostics.begin('FAST', pageNumber));
+      const timing = diagnostics?.current;
+      pageOutcome = 'ERROR';
       try {
-        response = pageNumber === 1 && firstRequest.method === 'POST'
-          ? await http.post(nextUrl.toString(), { form: firstRequest.form!, headers: postHeaders! })
-          : await http.get(nextUrl.toString());
+        let response: FastHttpResponse;
+        const httpStarted = startSpan(timing);
+        try {
+          response = pageNumber === 1 && firstRequest.method === 'POST'
+            ? await http.post(nextUrl.toString(), { form: firstRequest.form!, headers: postHeaders! })
+            : await http.get(nextUrl.toString());
+        }
+        catch { return result('HTTP_FAILURE', true); }
+        finally { endSpan(timing, 'http', httpStarted); }
+
+        const status = response.status();
+        if (status === 401) return result('SESSION_EXPIRED', true);
+        if (status === 403 || status < 200 || status >= 300) return result('HTTP_FAILURE', true);
+
+        let finalUrl: URL;
+        try { finalUrl = new URL(response.url()); }
+        catch { return result('UNSAFE_RESPONSE', true); }
+        if (LOGIN_PATH.test(finalUrl.pathname)) return result('SESSION_EXPIRED', true);
+        if (!HTTP_PROTOCOLS.has(finalUrl.protocol) || finalUrl.origin !== browserUrl.origin)
+          return result('UNSAFE_RESPONSE', true);
+
+        let parsed;
+        try {
+          const bodyStarted = startSpan(timing);
+          let body: string;
+          try { body = await response.text(); }
+          finally { endSpan(timing, 'body', bodyStarted); }
+          const parseStarted = startSpan(timing);
+          try { parsed = this.parser.parse(body, { expectedPageNumber: pageNumber }); }
+          finally { endSpan(timing, 'parse', parseStarted); }
+        } catch { return result('UNSAFE_RESPONSE', true); }
+        if (pageNumber === 1 && firstRequest.method === 'POST') this.logFirstPostResponse(response, finalUrl, parsed);
+        if (parsed.classification === Classification.LOGIN_PAGE) return result('SESSION_EXPIRED', true);
+        if (parsed.classification !== Classification.DEPOSIT_TABLE
+          && parsed.classification !== Classification.EMPTY_DEPOSIT_TABLE) {
+          try { getLogger().warn(`Untrusted FAST deposit page=${pageNumber} ${JSON.stringify(depositDiagnostics(parsed, { pageNumber, profileId: request.filter.id || request.filter.name }))}`); }
+          catch { /* isolated adapter tests may not initialize logging */ }
+          return result('UNSAFE_RESPONSE', true);
+        }
+
+        let duplicate = 0;
+        if (!request.initialSyncMode) {
+          for (const transaction of parsed.transactions) if (request.duplicateCheck(transaction)) duplicate++;
+        }
+        transactions.push(...parsed.transactions);
+        const stats: PageStats = { pageNumber, rowsDetected: parsed.rowsDetected, rowsParsed: parsed.transactions.length,
+          rowsRejected: parsed.rejections.length, duplicate, buffered: 0, exported: 0 };
+        perPage.push(stats);
+        if (diagnostics) observe(() => diagnostics.trusted(parsed.transactions.length, stats.rowsRejected,
+          request.initialSyncMode ? null : duplicate));
+        const callbackStarted = request.onPage ? startSpan(timing) : undefined;
+        try { await request.onPage?.({ pageNumber, transactions: parsed.transactions, stats }); }
+        finally { endSpan(timing, 'callback', callbackStarted); }
+
+        if (!request.initialSyncMode && parsed.transactions.length > 0 && duplicate === parsed.transactions.length)
+          return result('FULL_DUPLICATE_PAGE');
+        if (request.shouldStop()) return result('STOP_REQUESTED');
+        if (pageNumber >= request.maxPages) return result('MAX_SCAN_REACHED');
+        if (!parsed.pagination.valid) return result('UNSAFE_RESPONSE', true);
+        if (!parsed.pagination.hasNext) return result('END_OF_PAGINATION');
+        if (parsed.pagination.nextPageNumber !== pageNumber + 1 || !parsed.pagination.nextHref?.trim())
+          return result('UNSAFE_RESPONSE', true);
+        let candidate: URL;
+        try { candidate = new URL(parsed.pagination.nextHref, finalUrl); }
+        catch { return result('UNSAFE_RESPONSE', true); }
+        if (!HTTP_PROTOCOLS.has(candidate.protocol) || candidate.origin !== browserUrl.origin)
+          return result('UNSAFE_RESPONSE', true);
+        nextUrl = candidate;
+        pageNumber++;
+        pageOutcome = 'CONTINUE';
+      } finally {
+        if (diagnostics) observe(() => diagnostics.finish(pageOutcome));
       }
-      catch { return result('HTTP_FAILURE', true); }
-
-      const status = response.status();
-      if (status === 401) return result('SESSION_EXPIRED', true);
-      if (status === 403 || status < 200 || status >= 300) return result('HTTP_FAILURE', true);
-
-      let finalUrl: URL;
-      try { finalUrl = new URL(response.url()); }
-      catch { return result('UNSAFE_RESPONSE', true); }
-      if (LOGIN_PATH.test(finalUrl.pathname)) return result('SESSION_EXPIRED', true);
-      if (!HTTP_PROTOCOLS.has(finalUrl.protocol) || finalUrl.origin !== browserUrl.origin)
-        return result('UNSAFE_RESPONSE', true);
-
-      let parsed;
-      try { parsed = this.parser.parse(await response.text(), { expectedPageNumber: pageNumber }); }
-      catch { return result('UNSAFE_RESPONSE', true); }
-      if (pageNumber === 1 && firstRequest.method === 'POST') this.logFirstPostResponse(response, finalUrl, parsed);
-      if (parsed.classification === Classification.LOGIN_PAGE) return result('SESSION_EXPIRED', true);
-      if (parsed.classification !== Classification.DEPOSIT_TABLE
-        && parsed.classification !== Classification.EMPTY_DEPOSIT_TABLE) {
-        try { getLogger().warn(`Untrusted FAST deposit page=${pageNumber} ${JSON.stringify(depositDiagnostics(parsed, { pageNumber, profileId: request.filter.id || request.filter.name }))}`); }
-        catch { /* isolated adapter tests may not initialize logging */ }
-        return result('UNSAFE_RESPONSE', true);
-      }
-
-      let duplicate = 0;
-      if (!request.initialSyncMode) {
-        for (const transaction of parsed.transactions) if (request.duplicateCheck(transaction)) duplicate++;
-      }
-      transactions.push(...parsed.transactions);
-      const stats: PageStats = { pageNumber, rowsDetected: parsed.rowsDetected, rowsParsed: parsed.transactions.length,
-        rowsRejected: parsed.rejections.length, duplicate, buffered: 0, exported: 0 };
-      perPage.push(stats);
-      await request.onPage?.({ pageNumber, transactions: parsed.transactions, stats });
-
-      if (!request.initialSyncMode && parsed.transactions.length > 0 && duplicate === parsed.transactions.length)
-        return result('FULL_DUPLICATE_PAGE');
-      if (request.shouldStop()) return result('STOP_REQUESTED');
-      if (pageNumber >= request.maxPages) return result('MAX_SCAN_REACHED');
-      if (!parsed.pagination.valid) return result('UNSAFE_RESPONSE', true);
-      if (!parsed.pagination.hasNext) return result('END_OF_PAGINATION');
-      if (parsed.pagination.nextPageNumber !== pageNumber + 1 || !parsed.pagination.nextHref?.trim())
-        return result('UNSAFE_RESPONSE', true);
-      let candidate: URL;
-      try { candidate = new URL(parsed.pagination.nextHref, finalUrl); }
-      catch { return result('UNSAFE_RESPONSE', true); }
-      if (!HTTP_PROTOCOLS.has(candidate.protocol) || candidate.origin !== browserUrl.origin)
-        return result('UNSAFE_RESPONSE', true);
-      nextUrl = candidate;
-      pageNumber++;
     }
   }
 

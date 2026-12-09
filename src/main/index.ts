@@ -13,6 +13,7 @@ import { FilterManager } from './services/filter-manager';
 import { TransactionValidator } from './services/transaction-validator';
 import { FingerprintGenerator } from './services/fingerprint-generator';
 import { MonitoringEngine } from './services/monitoring-engine';
+import { createPagePerformance, observe, type PagePerformance } from './diagnostics/page-performance';
 import { MaintenanceService } from './services/maintenance-service';
 import { ResetService } from './services/reset-service';
 import { registerIPCHandlers } from './ipc-handlers';
@@ -68,6 +69,7 @@ if (!gotTheLock) {
 
 let windowManager: WindowManager;
 let trayManager: TrayManager;
+let pagePerformance: PagePerformance | undefined;
 
 async function initializeApp() {
   const appDirManager = new AppDirectoryManager();
@@ -125,9 +127,11 @@ async function initializeApp() {
     logger.warn(`Could not apply diagnostic-logging preference on boot: ${e?.message || e}`);
   }
   
+  pagePerformance = createPagePerformance(process.env.IDCASH88_PAGE_PERFORMANCE,
+    appDirManager.getLogsDir(), message => logger.warn(message));
   const monitoringEngine = new MonitoringEngine(
     playwrightService, filterManager, validator, fingerprintGen,
-    sqliteService, googleSheetsService, configManager
+    sqliteService, googleSheetsService, configManager, undefined, pagePerformance
   );
   
   await monitoringEngine.initialize();
@@ -202,5 +206,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', () => {
+  const diagnostics = pagePerformance;
+  if (diagnostics) observe(() => diagnostics.sink.discard());
   (global as any).isQuitting = true;
 });
