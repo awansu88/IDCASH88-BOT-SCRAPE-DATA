@@ -5,6 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { load } = require('cheerio');
+const { spawnSync } = require('node:child_process');
+const { buildFrozen, compareParity, verifyBuild } = require('./support/p1-t01-r3/frozen-baseline');
 const root = path.resolve(__dirname, '..');
 const current = path.join(root, 'dist/main/main');
 const diag = require(path.join(current, 'diagnostics/page-performance'));
@@ -231,11 +233,8 @@ async function parity(temporary, baseline) {
     const onDir = path.join(temporary, name, 'on');
     const off = await exercise(offDir, current, scenario, diag.createPagePerformance(undefined, offDir, assert.fail));
     const on = await exercise(onDir, current, scenario, diag.createPagePerformance('1', onDir, assert.fail));
-    assert.deepEqual(on.business, off.business, name + ' candidate OFF/ON');
-    if (baseline) {
-      const old = await exercise(path.join(temporary, name, 'frozen'), baseline, scenario);
-      assert.deepEqual(on.business, old.business, name + ' frozen/ON');
-    }
+    const old = baseline && await exercise(path.join(temporary, name, 'frozen'), baseline, scenario);
+    compareParity(name, on.business, off.business, old ? old.business : undefined);
     assert.equal(csv(offDir).length, 0);
     const records = csv(onDir);
     checkRecords(records, scenario.mode === 'LEGACY' ? 'LEGACY' : 'FAST', scenario.strategy);
@@ -319,7 +318,9 @@ async function sinkTests(temporary) {
       profileTiming.finish(profileTiming === one ? 'HTTP_FAILURE' : 'END_OF_PAGINATION');
     });
   }));
+  assert.equal(sink.accounting.queued, 2);
   await sink.flush();
+  assert.deepEqual(sink.accounting, { persisted: 2, dropped: 0, uncertain: 0, suppressed: 0, queued: 0, inFlight: 0 });
   const written = csv(rotation);
   assert.equal(written.length, 2);
   assert.equal(written[0].cycle_id, written[1].cycle_id);
@@ -333,6 +334,7 @@ async function sinkTests(temporary) {
     await sink.flush();
   }
   assert.equal(sink.dropped, 4 * (300 - 256));
+  assert.equal(sink.accounting.persisted, 2 + 4 * 256);
   assert.deepEqual(fs.readdirSync(rotation).sort(), [
     'performance-pages.1.csv','performance-pages.2.csv','performance-pages.csv',
   ]);
@@ -343,9 +345,16 @@ async function sinkTests(temporary) {
   sink.submit({ serialize() { throw privateError; } });
   assert.equal(sink.dropped, 4 * (300 - 256) + 1);
   assert.equal(warnings.length, 1, 'warning rate is bounded during saturation');
+  sink.submit({ serialize: () => 'x'.repeat(1024 * 1024) });
+  assert.equal(sink.dropped, 4 * (300 - 256) + 2);
   sink.submit(padded);
   const before = fs.statSync(path.join(rotation, 'performance-pages.csv')).size;
   sink.discard();
+  assert.equal(sink.dropped, 4 * (300 - 256) + 3);
+  sink.discard();
+  assert.equal(sink.dropped, 4 * (300 - 256) + 3);
+  sink.submit(padded);
+  assert.equal(sink.dropped, 4 * (300 - 256) + 4);
   await sink.flush();
   assert.equal(fs.statSync(path.join(rotation, 'performance-pages.csv')).size, before);
 
@@ -366,7 +375,10 @@ async function sinkTests(temporary) {
     const on = new diag.PagePerformance(faulty);
     const failing = await exercise(path.join(temporary, fault + '-business'), current, { sqliteFailure: true }, on);
     assert.equal(failing.business.failure, 'same-business-error');
-    assert(faulty.dropped > 0, fault);
+    assert.deepEqual(faulty.accounting, {
+      persisted: 0, dropped: fault === 'append' ? 0 : 1, uncertain: fault === 'append' ? 1 : 0,
+      suppressed: 0, queued: 0, inFlight: 0,
+    }, fault);
     assert.equal(failing.business.rows.length, 0);
   }
   const blocked = path.join(temporary, 'successful-business-with-fault');
@@ -380,9 +392,100 @@ async function sinkTests(temporary) {
   brokenObservation.profile = () => { throw privateError; };
   const observed = await exercise(path.join(temporary, 'observation-fault'), current, {}, brokenObservation);
   assert.deepEqual(observed.business, control.business);
-  assert(warnings.every(message => message === 'Page performance diagnostics lost records or were disabled.'));
+  assert(warnings.every(message => message === 'Page performance diagnostics skipped records or could not confirm writes.'));
   assert.equal(diag.observe(() => { throw privateError; }), undefined);
+  await inFlightAccounting(temporary, padded);
+  console.log('PASS accounting: persisted, queued, oversized, stopped, idempotent discard, uncertain append, rotation and in-flight shutdown');
+
   console.log('PASS sink: correlation, CSV, saturation, byte limit, rotations, discard, observation/serialization/filesystem faults and original SQLite error');
+}
+
+async function inFlightAccounting(temporary, record) {
+  const io = fs.promises;
+  const originalAppend = io.appendFile;
+  for (const outcome of ['success', 'failure']) {
+    let enter, settle;
+    const entered = new Promise(resolve => { enter = resolve; });
+    const completion = new Promise((resolve, reject) => { settle = outcome === 'success' ? resolve : reject; });
+    io.appendFile = async () => { enter(); return completion; };
+    try {
+      const sink = new diag.PagePerformanceSink(path.join(temporary, 'in-flight-' + outcome), () => {});
+      sink.submit(record);
+      const writing = sink.flush();
+      await entered;
+      assert.equal(sink.accounting.inFlight, 1);
+      sink.submit(record);
+      sink.discard();
+      sink.discard();
+      assert.equal(sink.dropped, 1);
+      assert.equal(sink.accounting.inFlight, 1);
+      settle(privateError);
+      await writing;
+      assert.deepEqual(sink.accounting, {
+        persisted: Number(outcome === 'success'), dropped: 1, uncertain: Number(outcome === 'failure'),
+        suppressed: 0, queued: 0, inFlight: 0,
+      });
+      sink.drop(Number.MAX_SAFE_INTEGER);
+      sink.drop();
+      assert.equal(sink.dropped, Number.MAX_SAFE_INTEGER);
+    } finally { io.appendFile = originalAppend; }
+  }
+
+  // A completed append before a later rotation failure remains confirmed;
+  // only the record that never reached an append is a known drop.
+  const sink = new diag.PagePerformanceSink(path.join(temporary, 'mid-batch-rotation'), () => {});
+  sink.rotate = async () => { throw privateError; };
+  const large = { serialize: () => 'x'.repeat(600_000) + '\n' };
+  sink.submit(large);
+  sink.submit(large);
+  await sink.flush();
+  assert.deepEqual(sink.accounting, { persisted: 1, dropped: 1, uncertain: 0, suppressed: 0, queued: 0, inFlight: 0 });
+
+  const partialDir = path.join(temporary, 'partial-write');
+  const partial = new diag.PagePerformanceSink(partialDir, () => {});
+  io.appendFile = async (file, content, options) => {
+    await originalAppend(file, content.slice(0, content.indexOf('\n', content.indexOf('\n') + 1) + 1), options);
+    throw privateError;
+  };
+  try {
+    partial.submit(record);
+    partial.submit(record);
+    await partial.flush();
+    assert.equal(fs.readFileSync(path.join(partialDir, 'performance-pages.csv'), 'utf8').split('\n').length, 3);
+    assert.deepEqual(partial.accounting, { persisted: 0, dropped: 0, uncertain: 2, suppressed: 0, queued: 0, inFlight: 0 });
+  } finally { io.appendFile = originalAppend; }
+
+  const service = new diag.PagePerformance(sink);
+  const profileTiming = service.profile(service.id(), service.id(), true);
+  for (let i = 0; i < 257; i++) {
+    profileTiming.begin('FAST', i + 1);
+    profileTiming.finish('CONTINUE');
+  }
+  assert.equal(sink.accounting.suppressed, 1);
+  profileTiming.publish();
+  assert.equal(sink.dropped, 257);
+}
+
+function formalGateTests(temporary) {
+  const blockedBuild = path.join(temporary, 'missing-dist');
+  const run = checkout => spawnSync(process.execPath, [__filename, '--require-frozen'], {
+    encoding: 'utf8', timeout: 15_000,
+    env: { ...process.env, P1_FROZEN_CHECKOUT: checkout, P1_FROZEN_DIST: current },
+  });
+  for (const [checkout, pattern] of [
+    ['', /P1_FROZEN_CHECKOUT is required/],
+    [blockedBuild, /Frozen checkout path is missing/],
+    [root, /Unexpected frozen commit/],
+  ]) {
+    const result = run(checkout);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, pattern);
+    assert(!result.stdout.includes('PASS parity:'));
+  }
+  assert.throws(() => verifyBuild(blockedBuild), /Frozen build is missing/);
+  assert.throws(() => compareParity('synthetic mismatch', { marker: 'candidate' },
+    { marker: 'candidate' }, { marker: 'frozen' }), /synthetic mismatch frozen\/ON/);
+  console.log('PASS formal gate negatives: missing configuration, invalid checkout, wrong provenance, missing modules and deliberate parity mismatch');
 }
 
 async function benchmark(temporary, baseline) {
@@ -412,11 +515,20 @@ async function benchmark(temporary, baseline) {
 (async () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'idcash88-p1-r2-'));
   try {
-    const baseline = process.env.P1_FROZEN_DIST;
-    if (process.argv.includes('--benchmark')) await benchmark(temporary, baseline);
-    else {
-      require('./support/p1-t01-r2/mutations')(root, temporary);
+    if (process.argv.includes('--require-frozen')) {
+      assert(!process.argv.includes('--benchmark'), 'Benchmark and formal validation are separate modes');
+      const baseline = buildFrozen(process.env.P1_FROZEN_CHECKOUT, temporary, root);
+      console.log('Validation mode: FORMAL THREE-WAY');
       await parity(temporary, baseline);
+      console.log('Formal three-way validation: SATISFIED');
+    } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
+    else {
+      console.log('Validation mode: TWO-WAY');
+      console.log('Frozen baseline comparison: NOT EXECUTED');
+      console.log('Formal three-way validation: NOT SATISFIED');
+      formalGateTests(temporary);
+      require('./support/p1-t01-r2/mutations')(root, temporary);
+      await parity(temporary);
       await sinkTests(temporary);
     }
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }

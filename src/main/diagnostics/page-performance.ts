@@ -101,24 +101,54 @@ export class PagePerformanceSink {
   private writing?: Promise<void>;
   private stopped = false;
   private bytes: number | undefined;
-  private lossCount = 0;
+  private discardedCount = 0;
+  private persistedCount = 0;
+  private uncertainCount = 0;
+  private suppressedCount = 0;
+  private inFlight = 0;
   private nextWarning = 0;
 
   constructor(private readonly directory: string, private readonly warn: (message: string) => void) {}
 
   drop(count = 1): void {
-    this.lossCount = Math.min(Number.MAX_SAFE_INTEGER, this.lossCount + count);
+    if (!Number.isSafeInteger(count) || count <= 0) return;
+    this.discardedCount = Math.min(Number.MAX_SAFE_INTEGER, this.discardedCount + count);
+    this.warnLoss();
+  }
+
+  /** Count page observations skipped before a record was created. */
+  suppress(): void {
+    this.suppressedCount = Math.min(Number.MAX_SAFE_INTEGER, this.suppressedCount + 1);
+    this.warnLoss();
+  }
+
+  private warnLoss(): void {
     const now = performance.now();
     if (now >= this.nextWarning) {
       this.nextWarning = now + 60_000;
-      observe(() => this.warn('Page performance diagnostics lost records or were disabled.'));
+      observe(() => this.warn('Page performance diagnostics skipped records or could not confirm writes.'));
     }
   }
 
-  get dropped(): number { return this.lossCount; }
+  /** Records known to have been rejected or discarded; excludes uncertain writes and skipped observations. */
+  get dropped(): number { return this.discardedCount; }
+
+  get accounting() {
+    return {
+      persisted: this.persistedCount,
+      dropped: this.dropped,
+      uncertain: this.uncertainCount,
+      suppressed: this.suppressedCount,
+      queued: this.queue.length,
+      inFlight: this.inFlight,
+    };
+  }
 
   submit(page: PageMeasurement): void {
-    if (this.stopped) return;
+    if (this.stopped) {
+      this.drop();
+      return;
+    }
     if (this.queue.length >= queueLimit) {
       this.drop();
       return;
@@ -151,10 +181,13 @@ export class PagePerformanceSink {
     if (this.stopped || !this.queue.length) return Promise.resolve();
     const pending = this.queue;
     this.queue = [];
+    this.inFlight = pending.length;
     this.writing = this.write(pending).catch(() => {
-      this.drop(pending.length + this.queue.length);
       this.discard();
     }).finally(() => {
+      // Any remaining rows never reached an append attempt.
+      this.drop(this.inFlight);
+      this.inFlight = 0;
       this.writing = undefined;
       if (!this.stopped && this.queue.length && !this.timer) this.armFlush();
     });
@@ -165,7 +198,9 @@ export class PagePerformanceSink {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    const discarded = this.queue.length;
     this.queue = [];
+    this.drop(discarded);
   }
 
   private file(index = 0): string {
@@ -184,6 +219,20 @@ export class PagePerformanceSink {
       await this.renameIfPresent(this.file(index - 1), this.file(index));
     }
     this.bytes = 0;
+  }
+
+  private async append(batch: string, count: number): Promise<void> {
+    try {
+      await fs.appendFile(this.file(), batch, { mode: 0o600 });
+      this.persistedCount = Math.min(Number.MAX_SAFE_INTEGER, this.persistedCount + count);
+    } catch (error) {
+      // Failure does not reveal whether none, some, or all rows reached disk.
+      this.uncertainCount = Math.min(Number.MAX_SAFE_INTEGER, this.uncertainCount + count);
+      this.warnLoss();
+      throw error;
+    } finally {
+      this.inFlight -= count;
+    }
   }
 
   private async write(lines: string[]): Promise<void> {
@@ -208,15 +257,19 @@ export class PagePerformanceSink {
     }
     let batch = '';
     let batchBytes = 0;
+    let batchCount = 0;
     for (const line of lines) {
       if (this.stopped) return;
       const lineBytes = Buffer.byteLength(line);
       const prefixBytes = this.bytes === 0 && !batch ? Buffer.byteLength(header) : 0;
       if (this.bytes + batchBytes + prefixBytes + lineBytes > maxFileBytes) {
-        if (batch) await fs.appendFile(this.file(), batch, { mode: 0o600 });
+        if (batchCount) await this.append(batch, batchCount);
+        if (this.stopped) return;
         await this.rotate();
+        if (this.stopped) return;
         batch = '';
         batchBytes = 0;
+        batchCount = 0;
       }
       if (this.bytes === 0 && !batch) {
         batch = header;
@@ -224,9 +277,10 @@ export class PagePerformanceSink {
       }
       batch += line;
       batchBytes += lineBytes;
+      batchCount++;
     }
-    if (batch && !this.stopped) {
-      await fs.appendFile(this.file(), batch, { mode: 0o600 });
+    if (batchCount && !this.stopped) {
+      await this.append(batch, batchCount);
       this.bytes += batchBytes;
     }
   }
@@ -264,7 +318,7 @@ export class ProfilePerformance {
     this.current = undefined;
     this.currentRows = 0;
     if (this.batched && (this.batchedUnavailable || this.batchedPages.length >= queueLimit)) {
-      this.service.sink.drop();
+      this.service.sink.suppress();
       return;
     }
     this.current = observe(() => new PageMeasurement({
@@ -274,7 +328,7 @@ export class ProfilePerformance {
       // An omitted page could contribute rows. Keep earlier associations,
       // but never guess which later pages own the remaining aggregate rows.
       this.batchedUnavailable = true;
-      this.service.sink.drop();
+      this.service.sink.suppress();
     }
   }
 

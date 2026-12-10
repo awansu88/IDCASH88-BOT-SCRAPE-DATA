@@ -6,7 +6,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
-| 1 | ACTIVE — P1-T01 R2 UNDER REVIEW |
+| 1 | ACTIVE — P1-T01 R3 UNDER REVIEW |
 | 2A | NOT STARTED |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
@@ -67,3 +67,33 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-05 | Tracker revision consistency verified in this handoff. R1 remains historical and R2 is active. |
 
 The owner authorized a controlled development-branch commit and push and a Draft Pull Request after mandatory scope and publication safety verification. See the [local handoff evidence](evidence/P1-T01-R2/README.md) for the API-verified checks and owner-confirmed evidence. The owner confirmed zero configured webhooks and removal of Emergent.sh. The prior webhook API HTTP 403 remains a permission limitation. Implementation owner approval remains pending. Merge, production release, deployment and subsequent tasks remain unauthorized.
+
+## P1-T01 R3
+
+| Field | Record |
+| --- | --- |
+| Active task | P1-T01 R3, diagnostics accounting and formal validation gate hardening. |
+| Owner authorization | Narrow R3 correction and controlled update to Draft PR #24 authorized. Owner authorized deferral of comprehensive P1-02 assessment to P1-T04. |
+| R2 review | CONDITIONAL PASS after independent static review. AC-04 and AC-06 were partially met. R2 implementation owner approval remains pending. |
+| R3 review | Independent technical review pending. Implementation owner approval pending. |
+| Evidence | [R3 implementation report](P1-T01-R3-DIAGNOSTICS-HARDENING.md) and [validation evidence](evidence/P1-T01-R3/VALIDATION.md). |
+
+| Finding | R3 tracking |
+| --- | --- |
+| P1-01 | RESOLVED in R2. The R2 exception basis is preserved. |
+| P1-02 | OPEN. Comprehensive overhead validation deferred to P1-T04. |
+| P1-03 | Independent R2 static review completed. Individual implementation owner approval pending. |
+| P1-04 | Reviewed. Projection and retained execution limitations preserved. |
+| P1-05 | RESOLVED. R3 is active and R1/R2 remain historical checkpoints. |
+| P1-06 | RESOLVED for the published R2 checkpoint. |
+| P1-07 | R3 introduces a mandatory, fail-closed formal three-way command. |
+| P1-08 | R3 separates known drops, suppressed observations, unresolved writes and confirmed append completions. |
+| P1-09 | OPEN. Mandatory integrated multi-profile validation deferred to P1-T04. |
+
+### Mandatory P1-T04 validation
+
+- Compare frozen versus OFF and OFF versus ON with multiple profiles and pages, representative transaction counts, sustained workload, normal asynchronous CSV flushing, queue pressure, drops and uncertain writes, and integrated page/export/cycle diagnostics. Measure absolute latency and relative overhead with warmups, repeated samples, dispersion and explicit measurement boundaries. Collect CPU, memory and event-loop observations where supported. Retain the proposed median overhead budget of at most 5% for owner review.
+- Exercise multiple enabled profiles through the existing monitoring engine and isolated service doubles. Verify run/cycle/profile/page attribution, no cross-profile context leakage, the global profile barrier, FAST and LEGACY concurrency restrictions, PER_PAGE and BATCHED semantics, exact business parity, queue saturation and accounting under concurrency, and correct attribution when one profile fails. Production concurrency cannot be increased under this authorization.
+- Require the formal verified frozen/OFF/ON gate. An ordinary two-way pass does not qualify.
+
+The R2 short fixture reached **+10.928034112%** ON versus OFF before flush and **+38.993577425%** including the explicit post-cycle interval. Production overhead is unverified. P1-T02, P1-T03, P1-T04, merge, release and deployment remain unauthorized.
