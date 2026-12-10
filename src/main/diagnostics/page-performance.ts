@@ -44,6 +44,8 @@ export class PageMeasurement {
   constructor(private readonly ids: Correlation, private readonly mode: Mode,
     private readonly number: number) {}
 
+  get correlation(): Readonly<Correlation> { return this.ids; }
+
   start(): number {
     return performance.now();
   }
@@ -95,7 +97,8 @@ export function observe<T>(operation: () => T): T | undefined {
   try { return operation(); } catch { return undefined; }
 }
 
-export class PagePerformanceSink {
+/** Independent streams share the same bounded asynchronous writer and accounting. */
+export class PerformanceCsvSink {
   private queue: string[] = [];
   private timer?: NodeJS.Timeout;
   private writing?: Promise<void>;
@@ -108,7 +111,8 @@ export class PagePerformanceSink {
   private inFlight = 0;
   private nextWarning = 0;
 
-  constructor(private readonly directory: string, private readonly warn: (message: string) => void) {}
+  constructor(private readonly directory: string, private readonly warn: (message: string) => void,
+    private readonly filename: string, private readonly header: string, private readonly warning: string) {}
 
   drop(count = 1): void {
     if (!Number.isSafeInteger(count) || count <= 0) return;
@@ -126,7 +130,7 @@ export class PagePerformanceSink {
     const now = performance.now();
     if (now >= this.nextWarning) {
       this.nextWarning = now + 60_000;
-      observe(() => this.warn('Page performance diagnostics skipped records or could not confirm writes.'));
+      observe(() => this.warn(this.warning));
     }
   }
 
@@ -144,7 +148,7 @@ export class PagePerformanceSink {
     };
   }
 
-  submit(page: PageMeasurement): void {
+  submit(page: { serialize(): string }): void {
     if (this.stopped) {
       this.drop();
       return;
@@ -155,7 +159,7 @@ export class PagePerformanceSink {
     }
     try {
       const line = page.serialize();
-      if (Buffer.byteLength(line) > maxFileBytes - Buffer.byteLength(header)) {
+      if (Buffer.byteLength(line) > maxFileBytes - Buffer.byteLength(this.header)) {
         this.drop();
         return;
       }
@@ -204,7 +208,7 @@ export class PagePerformanceSink {
   }
 
   private file(index = 0): string {
-    return path.join(this.directory, index ? `performance-pages.${index}.csv` : 'performance-pages.csv');
+    return path.join(this.directory, index ? `${this.filename}.${index}.csv` : `${this.filename}.csv`);
   }
 
   private async renameIfPresent(from: string, to: string): Promise<void> {
@@ -243,11 +247,11 @@ export class PagePerformanceSink {
         try {
           this.bytes = (await file.stat()).size;
           if (this.bytes) {
-            const first = Buffer.alloc(Buffer.byteLength(header));
+            const first = Buffer.alloc(Buffer.byteLength(this.header));
             const last = Buffer.alloc(1);
             await file.read(first, 0, first.length, 0);
             await file.read(last, 0, 1, this.bytes - 1);
-            if (first.toString() !== header || last[0] !== 10) this.bytes = maxFileBytes;
+            if (first.toString() !== this.header || last[0] !== 10) this.bytes = maxFileBytes;
           }
         } finally { await file.close(); }
       } catch (error) {
@@ -261,7 +265,7 @@ export class PagePerformanceSink {
     for (const line of lines) {
       if (this.stopped) return;
       const lineBytes = Buffer.byteLength(line);
-      const prefixBytes = this.bytes === 0 && !batch ? Buffer.byteLength(header) : 0;
+      const prefixBytes = this.bytes === 0 && !batch ? Buffer.byteLength(this.header) : 0;
       if (this.bytes + batchBytes + prefixBytes + lineBytes > maxFileBytes) {
         if (batchCount) await this.append(batch, batchCount);
         if (this.stopped) return;
@@ -272,8 +276,8 @@ export class PagePerformanceSink {
         batchCount = 0;
       }
       if (this.bytes === 0 && !batch) {
-        batch = header;
-        batchBytes = Buffer.byteLength(header);
+        batch = this.header;
+        batchBytes = Buffer.byteLength(this.header);
       }
       batch += line;
       batchBytes += lineBytes;
@@ -283,6 +287,12 @@ export class PagePerformanceSink {
       await this.append(batch, batchCount);
       this.bytes += batchBytes;
     }
+  }
+}
+
+export class PagePerformanceSink extends PerformanceCsvSink {
+  constructor(directory: string, warn: (message: string) => void) {
+    super(directory, warn, 'performance-pages', header, 'Page performance diagnostics skipped records or could not confirm writes.');
   }
 }
 
@@ -313,6 +323,8 @@ export class ProfilePerformance {
 
   constructor(private readonly service: PagePerformance, private readonly run: string,
     private readonly cycle: string, private readonly profile: string, private readonly batched: boolean) {}
+
+  get correlation() { return { run: this.run, cycle: this.cycle, profile: this.profile }; }
 
   begin(mode: Mode, number: number): void {
     this.current = undefined;

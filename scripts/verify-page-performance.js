@@ -18,7 +18,8 @@ const unsafe = fixture('phase4/unknown-layout.html');
 const panel = 'https://p1-panel.invalid/deposit/transactions';
 const profile = { id: 'PRIVATE_PROFILE_ID', name: 'PRIVATE_PROFILE_DISPLAY', enabled: true, priority: 1 };
 const privateError = new Error('PRIVATE_BUSINESS_ERROR');
-const noLog = () => Object.fromEntries(['info', 'warn', 'error', 'debug', 'diag', 'success'].map(key => [key, () => {}]));
+const noLog = () => ({ ...Object.fromEntries(['info', 'warn', 'error', 'debug', 'diag', 'success'].map(key => [key, () => {}])),
+  isDiagEnabled: () => false });
 
 function fakePage() {
   const form = { formEntries: [['_token', 'TEST_CSRF_TOKEN']],
@@ -49,8 +50,8 @@ function fakePage() {
   };
 }
 
-function csv(dir) {
-  const location = path.join(dir, 'performance-pages.csv');
+function csv(dir, filename = 'performance-pages.csv') {
+  const location = path.join(dir, filename);
   if (!fs.existsSync(location)) return [];
   const [header, ...lines] = fs.readFileSync(location, 'utf8').trimEnd().split('\n');
   const columns = header.split(',');
@@ -65,7 +66,7 @@ function rowState(sqlite) {
     process_date, filter_profile, export_status FROM transactions ORDER BY rowid`).all();
 }
 
-async function exercise(directory, dist, scenario = {}, performanceService) {
+async function exercise(directory, dist, scenario = {}, performanceService, exportService) {
   require(path.join(dist, 'services/logger-service')).getLogger = noLog;
   const { MonitoringEngine } = require(path.join(dist, 'services/monitoring-engine'));
   const { FingerprintGenerator } = require(path.join(dist, 'services/fingerprint-generator'));
@@ -85,11 +86,17 @@ async function exercise(directory, dist, scenario = {}, performanceService) {
   sheets.sheetsClient = { spreadsheets: { values: {
     async get(options) {
       trace.push(['sheets-get', options]);
+      const key = options.range.includes('!D');
+      if (scenario.readFailure && key) throw privateError;
+      if (scenario.remoteRows !== undefined) return { data: { values: Array.from({ length: scenario.remoteRows },
+        (_, i) => i % 2 ? ['SYNTHETIC_CELL'] : ['SYNTHETIC_CELL', 'EXTRA_CELL']) } };
       return { data: { values: remote.map(row => [row[options.range.includes('!D') ? 2 : 0]]) } };
     },
     async update(options) {
       trace.push(['sheets-update', options]);
+      if (scenario.writeFailure === 'before') throw privateError;
       remote.push(...options.requestBody.values);
+      if (scenario.writeFailure === 'ambiguous') throw privateError;
     },
   } } };
   const pages = scenario.pages || [first, second];
@@ -115,11 +122,21 @@ async function exercise(directory, dist, scenario = {}, performanceService) {
   const fingerprint = new FingerprintGenerator();
   const strategy = scenario.strategy || 'PER_PAGE';
   const settings = { features: { initialSyncMode: scenario.initialSync === true }, monitoring: {
-    sourceMode: scenario.mode || 'FAST', exportStrategy: strategy, maxPageScan: 5, batchSize: 1000,
+    sourceMode: scenario.mode || 'FAST', exportStrategy: strategy, maxPageScan: 5, batchSize: scenario.batchSize || 1000,
   } };
+  if (scenario.traceSqlite) {
+    for (const method of ['getPendingExports', 'getPendingExportCount', 'updateExportStatus', 'saveResumeMarker', 'claimTransaction']) {
+      const original = sqlite[method].bind(sqlite);
+      sqlite[method] = (...args) => {
+        trace.push(['sqlite', method, args]);
+        if (scenario.finalizeFailure && method === 'updateExportStatus') throw privateError;
+        return original(...args);
+      };
+    }
+  }
   const engine = new MonitoringEngine(session, { getEnabledProfiles: () => [profile] },
-    new TransactionValidator(), fingerprint, sqlite, sheets, { loadAppConfig: async () => settings },
-    undefined, performanceService);
+    new TransactionValidator(), fingerprint, sqlite, sheets, { loadAppConfig: async () => settings, loadGoogleSheetsConfig: async () => null },
+    undefined, performanceService, exportService);
   if (scenario.sqliteFailure) sqlite.claimTransaction = async () => { throw privateError; };
   const selector = engine.sourceModeSelector;
   const select = selector.selectForCycle.bind(selector);
@@ -169,18 +186,42 @@ async function exercise(directory, dist, scenario = {}, performanceService) {
         filterProfile: 'seed', exportStatus: 'exported' });
       engine.cachedFingerprints.add(fingerprint.generate(raw));
     }
+    if (scenario.seedRemote) {
+      const raw = new RawHttpHtmlParser().parse(first).transactions[0];
+      const fp = fingerprint.generate(raw);
+      await sqlite.claimTransaction({ ...raw, transactionFingerprint: fp, filterProfile: 'seed', exportStatus: 'pending' });
+      remote.push([raw.userName, raw.amount, fp.slice(0, 8).toUpperCase(), raw.processDate]);
+    }
     engine.isRunning = true;
-    if (performanceService) engine.performanceRun = performanceService.id();
+    const service = performanceService ?? exportService;
+    if (service) engine.performanceRun = service.id();
     const start = performance.now();
     let failure;
-    try { await engine.runMonitoringCycle(); }
+    try {
+      if (scenario.startup) {
+        engine.isRunning = false;
+        engine.runMonitoringLoop = async () => {};
+        await engine.startMonitoring(panel);
+      } else if (scenario.manualFailure) {
+        sqlite.getPendingExports = async () => { throw privateError; };
+        await engine.recoverPendingExports();
+      } else {
+        await engine.runMonitoringCycle();
+        if (scenario.retry) {
+          await engine.recoverPendingExports();
+          await engine.recoverPendingExports({ force: true });
+        }
+      }
+    }
     catch (error) {
+      if (scenario.traceSqlite && error instanceof TypeError) throw error;
       if (error === privateError) failure = 'same-business-error';
       else failure = error.terminationReason || error.name;
     }
     const processingMs = performance.now() - start;
     const flushStart = performance.now();
     if (performanceService) await performanceService.sink.flush();
+    if (exportService) await exportService.sink.flush();
     const flushMs = performance.now() - flushStart;
     return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(), failure },
       processingMs, flushMs };
@@ -512,7 +553,9 @@ async function benchmark(temporary, baseline) {
   console.log('P1_BENCHMARK ' + JSON.stringify(samples));
 }
 
-(async () => {
+module.exports = { exercise, csv, current, profile, privateError, inFlightAccounting };
+
+if (require.main === module) (async () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'idcash88-p1-r2-'));
   try {
     if (process.argv.includes('--require-frozen')) {
@@ -520,6 +563,7 @@ async function benchmark(temporary, baseline) {
       const baseline = buildFrozen(process.env.P1_FROZEN_CHECKOUT, temporary, root);
       console.log('Validation mode: FORMAL THREE-WAY');
       await parity(temporary, baseline);
+      await require('./support/p1-t02/export-tests').parity(temporary, baseline);
       console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {

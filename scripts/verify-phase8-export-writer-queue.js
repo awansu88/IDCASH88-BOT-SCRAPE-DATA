@@ -130,11 +130,11 @@ const deferred = () => {
   const hookBody = engineSource.slice(engineSource.indexOf('async recoverPendingExports'), engineSource.indexOf('private setState'));
   assert.match(hookBody, /this\.exportWriterQueue\.enqueue/);
   assert.ok(!hookBody.includes('pendingExportRecovery.recover'));
-  assert.match(engineSource, /recoverPendingExports\(\{ force: true \}\)/);
+  assert.match(engineSource, /recoverPendingExports\(\{ force: true \}, 'startup',/);
   const cycleBody = engineSource.slice(engineSource.indexOf('private async runMonitoringCycle'), engineSource.indexOf('private async processFilter'));
-  assert.match(cycleBody, /await this\.recoverPendingExports\(\)/);
+  assert.match(cycleBody, /await this\.recoverPendingExports\(\{\}, 'cycle', cycleCorrelation\)/);
   const exportBody = engineSource.slice(engineSource.indexOf('private async exportBuffer'), engineSource.indexOf('private async updateExportStats'));
-  assert.match(exportBody, /await this\.recoverPendingExports\(\)/);
+  assert.match(exportBody, /await this\.recoverPendingExports\(\{\}, trigger, correlation\)/);
   assert.ok(!exportBody.includes('insertTransactions'));
 
   // R: PendingExportRecovery remains the only production append caller.

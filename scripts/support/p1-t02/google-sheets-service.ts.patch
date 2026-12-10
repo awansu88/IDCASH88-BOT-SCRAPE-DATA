@@ -1,0 +1,140 @@
+diff --git a/src/main/services/google-sheets-service.ts b/src/main/services/google-sheets-service.ts
+index f18cc53..342599a 100644
+--- a/src/main/services/google-sheets-service.ts
++++ b/src/main/services/google-sheets-service.ts
+@@ -1,3 +1,6 @@
++import { randomUUID } from 'node:crypto';
++import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
++import { observe } from '../diagnostics/page-performance';
+ import { google } from 'googleapis';
+ import { GoogleAuth } from 'google-auth-library';
+ import fs from 'fs';
+@@ -29,6 +32,11 @@ export interface ExportedKeyIdState {
+ export class GoogleSheetsService {
+   private sheetsClient: any = null;
+   private currentConfig: GoogleSheetsConfig | null = null;
++  private telemetryId?: string;
++
++  private telemetryDestination(): string {
++    return this.telemetryId ??= randomUUID();
++  }
+   
+   constructor(private appDirManager: AppDirectoryManager) {}
+   
+@@ -195,6 +203,7 @@ export class GoogleSheetsService {
+     const authClient = await auth.getClient();
+     this.sheetsClient = google.sheets({ version: 'v4', auth: authClient as any });
+     this.currentConfig = config;
++    this.telemetryId = undefined;
+     
+     getLogger().success('Google Sheets connected');
+   }
+@@ -213,14 +222,24 @@ export class GoogleSheetsService {
+     if (!this.sheetsClient || !this.currentConfig) {
+       throw new Error('Google Sheets client not initialized');
+     }
+-    const response = await this.sheetsClient.spreadsheets.values.get({
+-      spreadsheetId: this.currentConfig.spreadsheetId,
+-      range: `${WORKSHEET_NAME}!${COLUMN.USER_ID}2:${COLUMN.USER_ID}`,
+-      // Ensure we see raw values, not formatted ones — an empty cell must
+-      // report as an empty string (or missing), not as the ArrayFormula
+-      // spillover from column A.
+-      valueRenderOption: 'UNFORMATTED_VALUE',
+-    });
++    const metric = activeExport.getStore();
++    const started = exportSpan(metric);
++    let response;
++    if (metric) observe(() => metric.invoke('insertion', this.telemetryDestination()));
++    try {
++      response = await this.sheetsClient.spreadsheets.values.get({
++        spreadsheetId: this.currentConfig.spreadsheetId,
++        range: `${WORKSHEET_NAME}!${COLUMN.USER_ID}2:${COLUMN.USER_ID}`,
++        // Ensure we see raw values, not formatted ones — an empty cell must
++        // report as an empty string (or missing), not as the ArrayFormula
++        // spillover from column A.
++        valueRenderOption: 'UNFORMATTED_VALUE',
++      });
++    } catch (error) {
++      if (metric) observe(() => metric.failed('insertion'));
++      throw error;
++    } finally { endExportSpan(metric, 'insertion', started); }
++    if (metric) observe(() => metric.read('insertion', response.data.values));
+     const values: any[][] = response.data.values || [];
+     for (let i = 0; i < values.length; i++) {
+       const cell = values[i]?.[0];
+@@ -272,11 +291,21 @@ export class GoogleSheetsService {
+     if (!this.sheetsClient || !this.currentConfig) {
+       throw new Error('Google Sheets client not initialized');
+     }
+-    const response = await this.sheetsClient.spreadsheets.values.get({
+-      spreadsheetId: this.currentConfig.spreadsheetId,
+-      range: `${WORKSHEET_NAME}!${COLUMN.KEY_ID}2:${COLUMN.KEY_ID}`,
+-      valueRenderOption: 'UNFORMATTED_VALUE',
+-    });
++    const metric = activeExport.getStore();
++    const started = exportSpan(metric);
++    let response;
++    if (metric) observe(() => metric.invoke('key', this.telemetryDestination()));
++    try {
++      response = await this.sheetsClient.spreadsheets.values.get({
++        spreadsheetId: this.currentConfig.spreadsheetId,
++        range: `${WORKSHEET_NAME}!${COLUMN.KEY_ID}2:${COLUMN.KEY_ID}`,
++        valueRenderOption: 'UNFORMATTED_VALUE',
++      });
++    } catch (error) {
++      if (metric) observe(() => metric.failed('key'));
++      throw error;
++    } finally { endExportSpan(metric, 'key', started); }
++    if (metric) observe(() => metric.read('key', response.data.values));
+     const ids = new Set<string>();
+     let latestKeyId: string | null = null;
+     for (const row of response.data.values || []) {
+@@ -308,9 +337,14 @@ export class GoogleSheetsService {
+     
+     const logger = getLogger();
+     const startRow = await this.findInsertionRow();
++    const metric = activeExport.getStore();
++    const payloadStarted = exportSpan(metric);
+     const endRow = startRow + transactions.length - 1;
+     const destinationRange = `${WORKSHEET_NAME}!${COLUMN.USER_ID}${startRow}:${COLUMN.TIME_STAMP}${endRow}`;
+-    const rows = transactions.map(t => this.formatRow(t));
++    let rows: ReturnType<GoogleSheetsService['formatRow']>[];
++    try {
++      rows = transactions.map(t => this.formatRow(t));
++    } finally { endExportSpan(metric, 'payload', payloadStarted); }
+     
+     logger.info(
+       '\n========== [SHEETS EXPORT] ==========\n' +
+@@ -325,18 +359,25 @@ export class GoogleSheetsService {
+     );
+     
+     try {
+-      await this.sheetsClient.spreadsheets.values.update({
+-        spreadsheetId: this.currentConfig.spreadsheetId,
+-        range: destinationRange,
+-        valueInputOption: 'USER_ENTERED',
+-        requestBody: { values: rows }
+-      });
++      const writeStarted = exportSpan(metric);
++      if (metric) observe(() => metric.invoke('write', this.telemetryDestination(), rows));
++      try {
++        await this.sheetsClient.spreadsheets.values.update({
++          spreadsheetId: this.currentConfig.spreadsheetId,
++          range: destinationRange,
++          valueInputOption: 'USER_ENTERED',
++          requestBody: { values: rows }
++        });
++      } catch (error) {
++        if (metric) observe(() => metric.failed('write'));
++        throw error;
++      } finally { endExportSpan(metric, 'write', writeStarted); }
+       logger.info(`[SHEETS EXPORT] Export Result : SUCCESS`);
+     } catch (error: any) {
+       logger.error(`[SHEETS EXPORT] Export Result : FAILED — ${error?.message || error}`);
+       throw error;
+     }
+-    
++
+     getLogger().success(`Exported ${transactions.length} transactions`);
+     return {
+       startRow, endRow,

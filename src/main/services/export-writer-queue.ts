@@ -1,3 +1,5 @@
+import { activeExport, type ExportMeasurement } from '../diagnostics/export-performance';
+import { observe } from '../diagnostics/page-performance';
 import { PendingExportRecovery, PendingRecoveryResult } from './pending-export-recovery';
 
 export interface ExportDrainOptions {
@@ -17,12 +19,16 @@ export class ExportWriterQueue {
 
   constructor(private pendingExportRecovery: PendingExportRecovery) {}
 
-  enqueue(options: ExportDrainOptions = {}): Promise<PendingRecoveryResult> {
+  enqueue(options: ExportDrainOptions = {}, metric?: ExportMeasurement): Promise<PendingRecoveryResult> {
     const recoveryOptions = { ...options };
-    const request = this.tail.then(() => this.pendingExportRecovery.recover(recoveryOptions));
+    const request = this.tail.then(() => {
+      if (!metric) return this.pendingExportRecovery.recover(recoveryOptions);
+      observe(() => metric.begin());
+      return activeExport.run(metric, () => this.pendingExportRecovery.recover(recoveryOptions));
+    });
     this.tail = request.then(
-      () => undefined,
-      () => undefined,
+      result => { if (metric) observe(() => metric.publish(result)); },
+      () => { if (metric) observe(() => metric.publish()); },
     );
     return request;
   }

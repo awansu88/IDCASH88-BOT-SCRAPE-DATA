@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { verifyExportCandidate } = require('../p1-t02/integrity');
 const { frozen, reviewed, fast, ingest, hash, historical, verifyCandidate } = require('./integrity');
 
 module.exports = function runMutations(root, temporaryDirectory) {
@@ -12,8 +13,12 @@ module.exports = function runMutations(root, temporaryDirectory) {
     assert(source.includes(from), `Mutation target missing: ${from}`);
     return source.replace(from, to);
   };
+  const engineHash = '7c0c61f9c33062a9c4e30e373d34ef09318add6f910adbb467792a458c63e1d7';
+  const verify = (directory, file, reference, source, originalHash) => file === engine
+    ? verifyExportCandidate(directory, file, reference, source, originalHash ?? engineHash)
+    : verifyCandidate(directory, file, reference, source, originalHash);
   const reject = (label, file, reference, source) => {
-    assert.throws(() => verifyCandidate(root, file, reference, source), /Unexpected protected source/);
+    assert.throws(() => verify(root, file, reference, source), /Unexpected protected source/);
     console.log(`PASS mutation: ${label}`);
   };
 
@@ -26,8 +31,7 @@ module.exports = function runMutations(root, temporaryDirectory) {
     'ac2cf0d7b93e74f995c36c8b2b7726ba2bb82154708dd76f24c613ffc3bca33d');
   verifyCandidate(root, fast, reviewed, read(fast));
   verifyCandidate(root, ingest, reviewed, read(ingest));
-  verifyCandidate(root, engine, frozen, read(engine),
-    '7c0c61f9c33062a9c4e30e373d34ef09318add6f910adbb467792a458c63e1d7');
+  verify(root, engine, frozen, read(engine), engineHash);
   reject('pagination termination', fast, frozen,
     mutate(read(fast), 'if (!parsed.pagination.hasNext)', 'if (parsed.pagination.hasNext)'));
   reject('fingerprint and SQLite deduplication', ingest, reviewed,
@@ -35,7 +39,7 @@ module.exports = function runMutations(root, temporaryDirectory) {
   reject('awaited page callback', fast, frozen,
     mutate(read(fast), 'await request.onPage?.', 'void request.onPage?.'));
   reject('PER_PAGE trigger', engine, frozen,
-    mutate(read(engine), 'if (accepted > 0) await this.drainDurablePending()', 'if (accepted > 1) await this.drainDurablePending()'));
+    mutate(read(engine), 'if (accepted > 0) {', 'if (accepted > 1) {'));
   reject('HTTP failure classification', fast, frozen,
     mutate(read(fast), "if (status === 401) return result('SESSION_EXPIRED', true)", "if (status === 401) return result('HTTP_FAILURE', true)"));
   reject('raw request URL in log', fast, reviewed,

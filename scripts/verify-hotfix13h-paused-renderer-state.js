@@ -3,6 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { hasExportException, verifyExportCandidate } = require('./support/p1-t02/integrity');
 const { frozen, hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -64,7 +65,8 @@ const phase2Baselines = {
 };
 for (const [file, expected] of Object.entries(phase2Baselines)) {
   const actual = fs.readFileSync(path.join(ROOT, file), 'utf8');
-  if (hasException(file)) verifyCandidate(ROOT, file, frozen, actual, expected);
+  if (hasExportException(file)) verifyExportCandidate(ROOT, file, frozen, actual, expected);
+  else if (hasException(file)) verifyCandidate(ROOT, file, frozen, actual, expected);
   else assert.strictEqual(require('crypto').createHash('sha256').update(
     actual.replace(/\r\n/g, '\n')).digest('hex'), expected);
 }

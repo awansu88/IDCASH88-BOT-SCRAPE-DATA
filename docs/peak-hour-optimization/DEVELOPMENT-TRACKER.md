@@ -6,7 +6,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
-| 1 | ACTIVE — P1-T01 R3 UNDER REVIEW |
+| 1 | ACTIVE — P1-T02 R1 SUBMITTED FOR REVIEW |
 | 2A | NOT STARTED |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
@@ -97,3 +97,9 @@ The owner authorized a controlled development-branch commit and push and a Draft
 - Require the formal verified frozen/OFF/ON gate. An ordinary two-way pass does not qualify.
 
 The R2 short fixture reached **+10.928034112%** ON versus OFF before flush and **+38.993577425%** including the explicit post-cycle interval. Production overhead is unverified. P1-T02, P1-T03, P1-T04, merge, release and deployment remain unauthorized.
+
+## P1-T02 R1
+
+The owner approved P1-T01 R3 for development scope, with a PASS correction verdict, and approved the three R2 controlled exceptions. Remaining P1-T01 AC-04 evidence is deferred to mandatory P1-T04 validation. P1-02 remains open for comprehensive overhead validation and P1-09 remains open for integrated multi-profile validation, both at P1-T04. The deferrals do not waive either requirement or the proposed overhead budget.
+
+P1-T02 R1 adds export observations only and is submitted for independent technical review on Draft PR #24. The three new candidate integrity patches require technical and owner review. Implementation owner approval remains pending. See the [P1-T02 report](P1-T02-R1-EXPORT-INSTRUMENTATION.md) and [retained validation](evidence/P1-T02-R1/VALIDATION.md). P1-T03, P1-T04 and subsequent tasks, merge, release, and deployment remain unauthorized.

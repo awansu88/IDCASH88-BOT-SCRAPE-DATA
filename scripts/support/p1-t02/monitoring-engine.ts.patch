@@ -1,0 +1,168 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index 889946f..6e6d4f4 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -1,3 +1,4 @@
++import type { ExportCorrelation, ExportPerformance, ExportTrigger } from '../diagnostics/export-performance';
+ import { Transaction, RawTransaction } from '../../types/transaction';
+ import { FilterProfile } from '../../types/filter-profile';
+ import { MonitoringState, ExportStats, PreRunValidation, PreRunCheck } from '../../types/monitoring';
+@@ -109,6 +110,7 @@ export class MonitoringEngine {
+     private configManager: ConfigManager,
+     sourceAdapter?: SourceAdapter,
+     private readonly pagePerformance?: PagePerformance,
++    private readonly exportPerformance?: ExportPerformance,
+   ) {
+     this.sourceAdapterOverride = sourceAdapter;
+     if (!sourceAdapter) {
+@@ -246,7 +248,7 @@ export class MonitoringEngine {
+     
+     this.panelUrl = panelUrl;
+     this.isRunning = true;
+-    const diagnostics = this.pagePerformance;
++    const diagnostics = this.pagePerformance ?? this.exportPerformance;
+     if (diagnostics) this.performanceRun = observe(() => diagnostics.id());
+     this.pauseReason = null;
+     this.failurePolicy.reset();
+@@ -270,7 +272,7 @@ export class MonitoringEngine {
+ 
+     // Startup recovery is independent of browser rediscovery and its
+     // fingerprint cache. The force option bypasses only cycle backoff.
+-      await this.recoverPendingExports({ force: true });
++      await this.recoverPendingExports({ force: true }, 'startup', this.exportPerformance ? { run: this.performanceRun } : undefined);
+ 
+       this.runMonitoringLoop().catch(error => {
+         getLogger().error('Monitoring loop error', this.safeError(error));
+@@ -458,8 +460,13 @@ export class MonitoringEngine {
+ 
+     // One cycle-triggered attempt only; failures are retained in SQLite and
+     // bounded backoff prevents API hammering on subsequent polling cycles.
+-    await this.recoverPendingExports();
+-    
++    const diagnostics = this.pagePerformance;
++    const correlationSource = diagnostics ?? this.exportPerformance;
++    const run = this.performanceRun;
++    const cycle = correlationSource && run ? observe(() => correlationSource.id()) : undefined;
++    const cycleCorrelation = this.exportPerformance ? { run, cycle } : undefined;
++    await this.recoverPendingExports({}, 'cycle', cycleCorrelation);
++
+     // Reset per-cycle counters (persisted counters unaffected).
+     this.cycleCounters = {
+       parsed: 0, validated: 0, duplicates: 0, rejected: 0,
+@@ -492,9 +499,6 @@ export class MonitoringEngine {
+       getLogger().info('Incremental monitoring — scan stops at the first page where every row is already in SQLite.');
+     }
+     
+-    const diagnostics = this.pagePerformance;
+-    const run = this.performanceRun;
+-    const cycle = diagnostics && run ? observe(() => diagnostics.id()) : undefined;
+     const batched = diagnostics && normalizeExportStrategy(this.config?.monitoring.exportStrategy) !== 'PER_PAGE';
+     let nextFilterIndex = 0;
+     let groupAbortRequested = false;
+@@ -507,7 +511,10 @@ export class MonitoringEngine {
+         try {
+           const profile = diagnostics && run && cycle
+             ? observe(() => diagnostics.profile(run, cycle, batched === true)) : undefined;
+-          await this.processFilter(filter, cycleSource, () => groupAbortRequested, profile);
++          const correlation = this.exportPerformance && cycleCorrelation
++            ? profile?.correlation ?? { ...cycleCorrelation, profile: observe(() => this.exportPerformance!.id()) }
++            : undefined;
++          await this.processFilter(filter, cycleSource, () => groupAbortRequested, profile, correlation);
+           appliedProfileCount++;
+         } catch (error: any) {
+           if (error && error.isProfileUnavailable) {
+@@ -555,7 +562,7 @@ export class MonitoringEngine {
+     this.exportStats.unavailableProfiles = [...unavailableProfileNames];
+     
+     if (this.buffer.length > 0) {
+-      await this.exportBuffer();
++      await this.exportBuffer('batch_end', cycleCorrelation);
+     }
+     
+     await this.updateExportStats();
+@@ -612,6 +619,7 @@ export class MonitoringEngine {
+     source: SourceAdapter = this.sourceAdapterOverride!,
+     groupShouldStop: () => boolean = () => false,
+     diagnostics?: ProfilePerformance,
++    correlation?: ExportCorrelation,
+   ): Promise<void> {
+     const filterStartedAt = Date.now();
+     // Propagate the manual-date preference from config into the service.
+@@ -655,7 +663,11 @@ export class MonitoringEngine {
+           if (await this.processTransaction(raw, filter, true, diagnostics?.current) === 'ACCEPTED') accepted++;
+         }
+         bufferedThisFilter += accepted;
+-        if (accepted > 0) await this.drainDurablePending();
++        if (accepted > 0) {
++          const trigger = correlation && (diagnostics?.current?.correlation ??
++            { ...correlation, page: observe(() => this.exportPerformance!.id()) });
++          await this.drainDurablePending('per_page', trigger);
++        }
+       } : undefined,
+     };
+     let result: Awaited<ReturnType<SourceAdapter['scan']>>;
+@@ -670,7 +682,7 @@ export class MonitoringEngine {
+       if (!perPage) {
+         for (const raw of result.transactions) {
+           if (!this.isRunning) break;
+-          if (await this.processTransaction(raw, filter, false, diagnostics && observe(() => diagnostics.nextBatchedRow())) === 'ACCEPTED') bufferedThisFilter++;
++          if (await this.processTransaction(raw, filter, false, diagnostics && observe(() => diagnostics.nextBatchedRow()), correlation) === 'ACCEPTED') bufferedThisFilter++;
+         }
+       }
+ 
+@@ -720,6 +732,7 @@ export class MonitoringEngine {
+     filter: FilterProfile,
+     suppressBatchTrigger = false,
+     timing?: PageMeasurement,
++    correlation?: ExportCorrelation,
+   ): Promise<TransactionOutcome> {
+     this.cycleCounters.parsed++;
+     
+@@ -776,7 +789,7 @@ export class MonitoringEngine {
+     
+     const batchSize = this.config?.monitoring.batchSize || 1000;
+     if (!suppressBatchTrigger && this.buffer.length >= batchSize) {
+-      await this.exportBuffer();
++      await this.exportBuffer('batch_threshold', correlation && (timing?.correlation ?? correlation));
+     }
+     return 'ACCEPTED';
+   }
+@@ -789,17 +802,17 @@ export class MonitoringEngine {
+    * Clear the volatile accepted-row tracker, then hand already-durable
+    * pending work to the existing single recovery owner.
+    */
+-  private async exportBuffer(): Promise<void> {
++  private async exportBuffer(trigger: ExportTrigger = 'batch_end', correlation?: ExportCorrelation): Promise<void> {
+     if (this.buffer.length === 0) return;
+-    await this.drainDurablePending();
++    await this.drainDurablePending(trigger, correlation);
+   }
+ 
+   /** Signal the sole durable writer even when another worker cleared the volatile buffer. */
+-  private async drainDurablePending(): Promise<void> {
++  private async drainDurablePending(trigger: ExportTrigger, correlation?: ExportCorrelation): Promise<void> {
+     this.setState('EXPORTING');
+     this.buffer = [];
+     this.bufferFingerprints.clear();
+-    const result = await this.recoverPendingExports();
++    const result = await this.recoverPendingExports({}, trigger, correlation);
+     this.cycleCounters.sheetsAppended += result.appended;
+     this.cycleCounters.markedExported += result.reconciled;
+     if (result.reconciled > 0) {
+@@ -834,11 +847,14 @@ export class MonitoringEngine {
+   isMonitoring(): boolean { return this.isRunning; }
+ 
+   /** Testable/manual lifecycle hook; all drain requests share one FIFO writer queue. */
+-  async recoverPendingExports(options: ExportDrainOptions = {}): Promise<PendingRecoveryResult> {
++  async recoverPendingExports(options: ExportDrainOptions = {}, trigger: ExportTrigger = 'manual',
++    correlation?: ExportCorrelation): Promise<PendingRecoveryResult> {
++    const diagnostics = this.exportPerformance;
++    const metric = diagnostics && observe(() => diagnostics.enqueue(trigger, correlation ?? { run: this.performanceRun }));
+     const result = await this.exportWriterQueue.enqueue({
+       force: options.force,
+       batchSize: options.batchSize ?? this.config?.monitoring.batchSize ?? 1000,
+-    });
++    }, metric);
+     // Every normal queued invocation carries its own result. A null count is
+     // still tolerated for the recovery owner's defensive RUNNING guard.
+     if (result.remaining !== null) this.exportStats.retryQueueCount = result.remaining;

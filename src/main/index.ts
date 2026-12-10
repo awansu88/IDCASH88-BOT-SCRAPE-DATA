@@ -1,3 +1,4 @@
+import { createExportPerformance, type ExportPerformance } from './diagnostics/export-performance';
 import { app, BrowserWindow, Menu } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -70,6 +71,7 @@ if (!gotTheLock) {
 let windowManager: WindowManager;
 let trayManager: TrayManager;
 let pagePerformance: PagePerformance | undefined;
+let exportPerformance: ExportPerformance | undefined;
 
 async function initializeApp() {
   const appDirManager = new AppDirectoryManager();
@@ -129,9 +131,11 @@ async function initializeApp() {
   
   pagePerformance = createPagePerformance(process.env.IDCASH88_PAGE_PERFORMANCE,
     appDirManager.getLogsDir(), message => logger.warn(message));
+  exportPerformance = createExportPerformance(process.env.IDCASH88_EXPORT_PERFORMANCE,
+    appDirManager.getLogsDir(), message => logger.warn(message));
   const monitoringEngine = new MonitoringEngine(
     playwrightService, filterManager, validator, fingerprintGen,
-    sqliteService, googleSheetsService, configManager, undefined, pagePerformance
+    sqliteService, googleSheetsService, configManager, undefined, pagePerformance, exportPerformance
   );
   
   await monitoringEngine.initialize();
@@ -208,5 +212,6 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   const diagnostics = pagePerformance;
   if (diagnostics) observe(() => diagnostics.sink.discard());
+  if (exportPerformance) observe(() => exportPerformance?.sink.discard());
   (global as any).isQuitting = true;
 });
