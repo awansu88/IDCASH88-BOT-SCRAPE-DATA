@@ -6,7 +6,7 @@ import fs from 'fs';
 import { WindowManager } from './window-manager';
 import { TrayManager } from './tray-manager';
 import { AppDirectoryManager } from './services/app-directory-manager';
-import { initializeLogger } from './services/logger-service';
+import { initializeLogger, getLogger } from './services/logger-service';
 import { ConfigManager } from './services/config-manager';
 import { SQLiteService } from './services/sqlite-service';
 import { PlaywrightService } from './services/playwright-service';
@@ -71,6 +71,9 @@ if (!gotTheLock) {
 
 let windowManager: WindowManager;
 let trayManager: TrayManager;
+let activeMonitoring: MonitoringEngine | undefined;
+let quitSettlement: Promise<void> | undefined;
+let quitApproved = false;
 let pagePerformance: PagePerformance | undefined;
 let exportPerformance: ExportPerformance | undefined;
 let cyclePerformance: CyclePerformance | undefined;
@@ -172,6 +175,7 @@ async function initializeApp() {
     windowManager.sendToRenderer('log:entry', entry);
   });
   
+  activeMonitoring = monitoringEngine;
   trayManager = new TrayManager(windowManager);
   trayManager.createTray();
   
@@ -213,7 +217,17 @@ app.on('activate', () => {
   }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', event => {
+  if (activeMonitoring && !quitApproved) {
+    event.preventDefault();
+    quitSettlement ??= activeMonitoring.stopMonitoring(true).then(() => {
+      quitApproved = true;
+      app.quit();
+    }).catch(() => {
+      getLogger().warn('Application exit deferred because monitoring has not settled.');
+    }).finally(() => { quitSettlement = undefined; });
+    return;
+  }
   const diagnostics = pagePerformance;
   if (diagnostics) observe(() => diagnostics.sink.discard());
   if (exportPerformance) observe(() => exportPerformance?.sink.discard());

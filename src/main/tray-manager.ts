@@ -22,26 +22,22 @@ export class TrayManager {
     
     this.tray = new Tray(icon);
     this.tray.setToolTip('Live Deposit Monitor');
-    this.updateContextMenu(false);
+    this.updateContextMenu();
     
     this.tray.on('click', () => {
       this.windowManager.show();
     });
   }
   
-  updateContextMenu(isMonitoring: boolean): void {
+  updateContextMenu(): void {
     if (!this.tray) return;
     
     const contextMenu = Menu.buildFromTemplate([
       { label: 'Open Dashboard', click: () => this.windowManager.show() },
       { type: 'separator' },
-      { label: 'Pause Monitoring', enabled: isMonitoring, click: () => {} },
-      { label: 'Resume Monitoring', enabled: !isMonitoring, click: () => {} },
-      { type: 'separator' },
       {
         label: 'Exit',
         click: () => {
-          (global as any).isQuitting = true;
           app.quit();
         }
       }

@@ -6,8 +6,8 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
-| 1 | ACTIVE — P1-T04 R2 |
-| 2A | NOT STARTED |
+| 1 | OWNER-APPROVED QUALIFIED COMPLETION |
+| 2A | ACTIVE — P2A-T01 R1 ONLY |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -24,7 +24,10 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-T02 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner subsequently approved the checkpoint and its three exceptions for development. Remaining AC-10 is deferred to mandatory P1-T04 validation. |
 | P1-T03 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner approved the checkpoint and its monitoring-engine exception for development. AC-11 and AC-13 were deferred to P1-T04. |
 | P1-T04 R1 | Historical technical verdict CONDITIONAL PASS. Owner accepted the reviewed correctness evidence and approved the monitoring-engine controlled exception. Final implementation and Phase 1 approval were not granted. |
-| P1-T04 R2 | Owner authorized Option B for diagnostics completion and targeted overhead reduction. Implementation and Phase 1 final approvals are pending. |
+| P1-T04 R2 | Historical CONDITIONAL PASS. Owner approved for development and granted qualified Phase 1 completion with an explicit performance exception. |
+| P2A-T01 R1 | Authorized lifecycle coordinator foundation. Independent technical review and implementation owner approval pending. |
+| Historical deferred acceptance | P1-T01 AC-04, P1-T02 AC-10, P1-T03 AC-11 and AC-13 closed in the tested scope. |
+| Phase 3 performance debt | P1-02 OPEN, P1-21 PARTIAL and P1-T04 AC-28 NOT MET. Mandatory revalidation in Phase 3. Proposed enabled overhead target remains at most 5%. Diagnostics default OFF. |
 | P1-02 | OPEN — R2 matched core all-ON overhead +11.24%, versus +19.17% matched R1. Four of eleven R2 workloads were within 5%. |
 | P1-09 | MET in isolated multi-profile, multi-page and sustained fixtures. |
 | P1-11 | Measured in P1-T04. The OFF path performed zero additional row-length reads. |
@@ -37,7 +40,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
 | P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | Phase 2A and all subsequent tasks, merge, release and deployment require separate authorization. |
+| Future work | P2A-T02, subsequent tasks, P1-T04 R3, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -146,3 +149,7 @@ The prior Project Owner verification of zero repository webhooks and the confirm
 ## P1-T04 R2
 
 The [R2 implementation report](P1-T04-R2-DIAGNOSTICS-COMPLETION-OPTIMIZATION.md) and [review assessment](evidence/P1-T04-R2/ASSESSMENT.md) retain the scope, profiles, regression, extended resource results and open overhead finding. Independent technical review and both owner approval gates remain pending.
+
+## P2A-T01 R1
+
+The [lifecycle coordinator report](P2A-T01-R1-LIFECYCLE-COORDINATOR.md) records the local settlement boundary, in-process HOLD and remaining durable safety work. Phase 3 must reassess disabled and enabled overhead, contributor attribution, sustained resource usage, representative workloads, native Windows and authorized production validation. The R2 isolated core measured +11.24% enabled and +6.18% disabled overhead. The local fixture measured +12.12% disabled. Four of eleven workloads met the proposed enabled budget. Production diagnostics are not authorized for continuous all-ON use.

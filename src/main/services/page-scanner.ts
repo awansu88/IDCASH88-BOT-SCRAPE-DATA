@@ -102,6 +102,10 @@ export class PageScanner {
       
       const currentUrl = this.page.url();
       const domPage = await this.getActivePageFromDom();
+      if (this.shouldStop()) {
+        terminationReason = 'STOP_REQUESTED';
+        break;
+      }
       const urlPage = urlHasPageMarker(currentUrl) ? extractPageNumber(currentUrl) : null;
       // Prefer the DOM widget (panel is authoritative). Fall back to URL,
       // then to 1 when neither source has a marker (first page of a search).
@@ -235,6 +239,10 @@ export class PageScanner {
 
         // Check for a valid, enabled Next anchor scoped to the pagination widget.
         const hasNext = await this.hasNextPage(currentBrowserPage);
+        if (this.shouldStop()) {
+          pageOutcome = terminationReason = 'STOP_REQUESTED';
+          break;
+        }
         if (!hasNext) {
           logger.info('No more pages — end of pagination reached.');
           pageOutcome = terminationReason = 'END_OF_PAGINATION';

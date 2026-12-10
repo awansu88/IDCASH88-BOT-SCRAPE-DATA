@@ -191,6 +191,30 @@ const expectPrep = async (adapter, req, code) => assert.rejects(adapter.scan(req
   let stopChecks = 0; h = harness({ responses: [response(page1)] });
   result = await h.adapter.scan(request({ shouldStop: () => ++stopChecks > 1 }));
   assert.strictEqual(result.terminationReason, 'STOP_REQUESTED'); assert.strictEqual(h.calls.length, 1); assert.strictEqual(result.transactions.length, 1);
+  // With the actual FAST adapter, an admitted request joins and no subsequent request starts.
+  const { MonitoringLifecycle } = require('../dist/main/main/services/monitoring-lifecycle');
+  for (const exit of [false, true]) {
+    let enter, release;
+    const entered = new Promise(resolve => { enter = resolve; });
+    const held = new Promise(resolve => { release = resolve; });
+    const lifecycle = new MonitoringLifecycle();
+    const run = lifecycle.reserve();
+    h = harness({ get: async () => { enter(); await held; return response(page1); } });
+    const scan = h.adapter.scan(request({ shouldStop: () => run.controller.signal.aborted }));
+    lifecycle.track(run, scan);
+    await entered;
+    let settled = false;
+    const stopping = lifecycle.stop(() => {}, () => { settled = true; }, exit);
+    await Promise.resolve();
+    assert(!settled);
+    assert.throws(() => lifecycle.reserve(), /busy/);
+    release();
+    assert.strictEqual((await scan).terminationReason, 'STOP_REQUESTED');
+    await stopping;
+    assert(settled);
+    assert.strictEqual(h.calls.length, 1);
+  }
+  console.log('PASS lifecycle: FAST STOP and EXIT join the active request and deny subsequent acquisition');
   h = harness(); result = await h.adapter.scan(request({ duplicateCheck: () => true }));
   assert.strictEqual(result.terminationReason, 'FULL_DUPLICATE_PAGE'); assert.strictEqual(result.transactions.length, 1);
   h = harness({ responses: [response(page1), response(final, 'https://example-a.invalid/safe/deposits?page=2')] });

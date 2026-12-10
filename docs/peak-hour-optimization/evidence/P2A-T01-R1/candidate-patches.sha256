@@ -1,0 +1,5 @@
+0d2ede9c94a29863f81b371fa6243c0bf3b032288f64ef7666fb348d71f971e6  scripts/support/p2a-t01/google-sheets-service.ts.patch
+55f2a3cda9e703c342197703842f0f8589e6271360a48e1e61e69f3128502f52  scripts/support/p2a-t01/ipc-handlers.ts.patch
+e68394c5b4be281b92836edf0c1465540faee6bcb5ea1d54234abba2cca09c9b  scripts/support/p2a-t01/legacy-browser-source-adapter.ts.patch
+f713d74b071a9ff7df5756eade9de34ee1fa1405c3cf00802a88c8f34e685dd6  scripts/support/p2a-t01/monitoring-engine.ts.patch
+d9ac54e1ba711276d9c33d4914902cc90ebfbb829cb4cb1798980f1cd7ae642d  scripts/support/p2a-t01/pending-export-recovery.ts.patch

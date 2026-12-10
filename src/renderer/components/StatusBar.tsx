@@ -3,6 +3,9 @@ import { useMonitoringStore } from '../store/monitoring-store';
 import StatusBadge, { BadgeTone } from './StatusBadge';
 
 const stateTone = (state: string, isMonitoring: boolean): { tone: BadgeTone; label: string } => {
+  if (state === 'STARTING') return { tone: 'info', label: 'Starting' };
+  if (state === 'STOPPING') return { tone: 'warning', label: 'Stopping' };
+  if (state === 'HOLD') return { tone: 'error', label: 'Hold' };
   if (!isMonitoring) return { tone: 'neutral', label: 'Stopped' };
   switch (state) {
     case 'IDLE':     return { tone: 'neutral', label: 'Idle' };

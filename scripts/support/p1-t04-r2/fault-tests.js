@@ -166,7 +166,7 @@ async function batchedPublication(temporary) {
 
 async function identityFaults(temporary) {
   const cases = [
-    ['run', 7, 0, 'startMonitoring', { restart: true }, [1, 1, 1]],
+    ['run', 7, 0, 'executeRun', { restart: true }, [1, 1, 1]],
     ['cycle', 7, 0, 'beginCycleObservation', {}, [0, 0, 1]],
     ['page-profile', 7, 0, 'PagePerformance.profile', {}, [1, 0, 0]],
     ['page', 7, 0, 'ProfilePerformance.begin', {}, [1, 0, 0]],

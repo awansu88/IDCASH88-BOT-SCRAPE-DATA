@@ -84,6 +84,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
   let workloadCycle = 0;
   const trace = [];
   const remote = [];
+  let requestedStop;
   const sheets = new GoogleSheetsService({});
   sheets.currentConfig = { spreadsheetId: 'PRIVATE_SHEET_ID' };
   sheets.sheetsClient = { spreadsheets: { values: {
@@ -100,6 +101,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       trace.push(['sheets-update', options]);
       if (scenario.writeFailure === 'before') throw privateError;
       remote.push(...options.requestBody.values);
+      if (scenario.stopDuringExport) requestedStop ??= engine.stopMonitoring();
       if (scenario.writeFailure === 'ambiguous') throw privateError;
     },
   } } };
@@ -255,7 +257,19 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     const start = performance.now();
     let failure;
     try {
-      if (scenario.restart) {
+      if (scenario.stopDuringExport) {
+        engine.isRunning = false;
+        const joined = new Promise((resolve, reject) => {
+          engine.runMonitoringLoop = async () => {
+            try { await engine.runMonitoringCycle(); resolve(); }
+            catch (error) { reject(error); throw error; }
+          };
+        });
+        await engine.startMonitoring(panel);
+        await joined;
+        if (!requestedStop) throw new Error('Expected an active export to request STOP');
+        await requestedStop;
+      } else if (scenario.restart) {
         engine.isRunning = false;
         engine.runMonitoringLoop = async () => {};
         for (let i = 0; i < 2; i++) {
@@ -646,6 +660,10 @@ if (require.main === module) (async () => {
         const incremental = path.join(temporary, 'incremental');
         await require('./support/p1-t03/cycle-tests').parity(incremental, approved, 'verified P1-T03');
         await integrated(temporary, baseline, approved);
+        if (process.argv.includes('--p2a-t01')) {
+          const phaseOne = buildCheckpoint(process.env.P1_T04_R2_CHECKOUT, temporary, 'T04-R2');
+          await integrated(path.join(temporary, 'phase-one-comparison'), baseline, phaseOne);
+        }
         if (process.argv.includes('--r2')) {
           const review = buildCheckpoint(process.env.P1_T04_R1_CHECKOUT, temporary, 'T04-R1');
           await integrated(path.join(temporary, 'r1-comparison'), baseline, review);

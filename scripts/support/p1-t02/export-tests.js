@@ -30,7 +30,14 @@ async function parity(temporary, baseline, reference = 'verified frozen') {
     assert.equal(exportRecords(offDir).length, 0);
     if (baseline) {
       const old = await exercise(path.join(temporary, 'export-' + name + '-frozen'), baseline, scenario);
-      assert.deepEqual(off.business, old.business, name + ' frozen/candidate');
+      if (!extra.writeFailure) assert.deepEqual(off.business, old.business, name + ' frozen/candidate');
+      else assert(old.business.trace.some(([kind]) => kind === 'sheets-update'));
+    }
+    if (extra.writeFailure) {
+      assert.equal(off.business.trace.filter(([kind]) => kind === 'sheets-update').length, 1);
+      assert.equal(off.business.rows.length, 1);
+      assert.equal(off.business.rows[0].export_status, 'pending');
+      assert.equal(off.business.remote.length, Number(extra.writeFailure === 'ambiguous'));
     }
     for (const [pageOn, exportOn] of [[true, false], [false, true], [true, true]]) {
       const dir = path.join(temporary, `export-${name}-${pageOn}-${exportOn}`);
@@ -115,7 +122,7 @@ async function parity(temporary, baseline, reference = 'verified frozen') {
       if (name === 'write-failure') assert(records.some(row => row.outcome === 'SHEETS_APPEND' && row.attempted_write_cells === '4' && row.confirmed_export_count === '0'));
       if (name === 'ambiguous-write') {
         assert(records.some(row => row.outcome === 'SHEETS_APPEND' && row.confirmed_export_count === '0'));
-        assert(records.some(row => row.trigger === 'manual' && Number(row.already_remote_count) > 0));
+        assert(records.filter(row => row.trigger === 'manual').every(row => row.logical_write_operations === '0'));
       }
       if (name === 'finalization-failure') assert(records.some(row => row.outcome === 'LOCAL_FINALIZATION' && row.confirmed_export_count === '1'));
       if (name === 'pending-business-exception') {
@@ -124,7 +131,7 @@ async function parity(temporary, baseline, reference = 'verified frozen') {
         assert.equal(records[0].pending_selected_count, null);
       }
     }
-    console.log(`PASS export activation: ${name} (four combinations${baseline ? ', ' + reference : ''})`);
+    console.log(`PASS export activation: ${name} (four combinations${baseline ? ', ' + (extra.writeFailure ? 'intentional HOLD expectation' : reference) : ''})`);
   }
 }
 

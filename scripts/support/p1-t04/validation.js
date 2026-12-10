@@ -15,8 +15,9 @@ const factories = dist => names.map(name => require(path.join(dist, 'diagnostics
 
 function buildCheckpoint(checkout, temporary, revision = 'T03') {
   const r1 = revision === 'T04-R1';
-  const expectedCommit = r1 ? '41ad66a1a5006f56346f7c8b8c3af0fd28a9353d' : checkpoint;
-  const expectedTree = r1 ? 'afb79ce7b48fb54dc3709fe07d9a4a4205d5df76' : checkpointTree;
+  const r2 = revision === 'T04-R2';
+  const expectedCommit = r2 ? 'cecabfaba1db5ead34b9e8e770becf0c26a788f9' : r1 ? '41ad66a1a5006f56346f7c8b8c3af0fd28a9353d' : checkpoint;
+  const expectedTree = r2 ? '5a8c6be0d85f0dea55f12d0109cd35bc54d938c4' : r1 ? 'afb79ce7b48fb54dc3709fe07d9a4a4205d5df76' : checkpointTree;
   assert(checkout, 'A clean approved checkpoint checkout is required');
   const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).trim();
   assert.equal(fs.realpathSync(git('rev-parse', '--show-toplevel')), fs.realpathSync(checkout));

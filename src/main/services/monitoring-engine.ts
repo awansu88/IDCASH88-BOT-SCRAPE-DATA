@@ -1,3 +1,4 @@
+import { MonitoringLifecycle, WriteAdmissionClosed } from './monitoring-lifecycle';
 import { cycleClock, cycleFailure, type CycleMeasurement, type CyclePerformance, type ProfileObservation } from '../diagnostics/cycle-performance';
 import type { ExportCorrelation, ExportPerformance, ExportTrigger } from '../diagnostics/export-performance';
 import { Transaction, RawTransaction } from '../../types/transaction';
@@ -37,6 +38,10 @@ function sourceConcurrency(source: SourceAdapter): number {
 
 export class MonitoringEngine {
   private state: MonitoringState = 'IDLE';
+  private readonly lifecycle = new MonitoringLifecycle(() => {
+    this.isRunning = false;
+    this.setState('HOLD');
+  });
   private isRunning: boolean = false;
   private cachedFingerprints: Set<string> = new Set();
   private bufferFingerprints: Set<string> = new Set();
@@ -246,8 +251,28 @@ export class MonitoringEngine {
   }
   
   async startMonitoring(panelUrl: string): Promise<void> {
-    if (this.isRunning) return;
-    
+    const run = this.lifecycle.reserve();
+    let startupComplete!: () => void;
+    let startupFailed!: (error: unknown) => void;
+    const startup = new Promise<void>((resolve, reject) => {
+      startupComplete = resolve;
+      startupFailed = reject;
+    });
+    const task = Promise.resolve().then(() => this.executeRun(panelUrl, run.controller.signal, startupComplete))
+      .catch(error => {
+        this.isRunning = false;
+        this.setState('ERROR');
+        getLogger().error('Monitoring run failed', this.safeError(error));
+        throw error;
+      });
+    void this.lifecycle.track(run, task).catch(startupFailed);
+    return startup;
+  }
+
+  private async executeRun(panelUrl: string, signal: AbortSignal, ready: () => void): Promise<void> {
+    if (signal.aborted) {
+      throw new Error('Monitoring startup was stopped');
+    }
     this.panelUrl = panelUrl;
     this.isRunning = true;
     const diagnostics = this.pagePerformance ?? this.exportPerformance ?? this.cyclePerformance;
@@ -262,41 +287,35 @@ export class MonitoringEngine {
     this.pauseReason = null;
     this.failurePolicy.reset();
 
-    try {
-      getLogger().info('Starting monitoring...');
-      if (normalizeExportStrategy(this.config?.monitoring.exportStrategy) === 'PER_PAGE') {
-        getLogger().info('[EXPORT STRATEGY] PER_PAGE — durable export drain after each scanned page');
-      }
+    this.setState('STARTING');
+    getLogger().info('Starting monitoring...');
+    if (normalizeExportStrategy(this.config?.monitoring.exportStrategy) === 'PER_PAGE') {
+      getLogger().info('[EXPORT STRATEGY] PER_PAGE — durable export drain after each scanned page');
+    }
 
-      const googleConfig = await this.configManager.loadGoogleSheetsConfig();
-      if (googleConfig) {
-        await this.googleSheetsService.connect(googleConfig);
-      }
+    const googleConfig = await this.configManager.loadGoogleSheetsConfig();
+    if (signal.aborted) throw new Error('Monitoring startup was stopped');
+    if (googleConfig) {
+      await this.googleSheetsService.connect(googleConfig);
+    }
     
     // Resolve the Resume Marker against Google Sheets (production source
     // of truth). Runs AFTER connect() so the Sheets client is ready. Safe
     // to skip when Sheets is unreachable — the SQLite marker (if any)
     // remains authoritative until the next successful export syncs it.
-      await this.resolveResumeMarker();
+    if (signal.aborted) throw new Error('Monitoring startup was stopped');
+    await this.resolveResumeMarker();
+    if (signal.aborted) throw new Error('Monitoring startup was stopped');
 
     // Startup recovery is independent of browser rediscovery and its
     // fingerprint cache. The force option bypasses only cycle backoff.
-      await this.recoverPendingExports({ force: true }, 'startup', this.exportPerformance ? { run: this.performanceRun } : undefined);
+    await this.recoverPendingExports({ force: true }, 'startup', this.exportPerformance ? { run: this.performanceRun } : undefined);
 
-      this.runMonitoringLoop().catch(error => {
-        getLogger().error('Monitoring loop error', this.safeError(error));
-        this.isRunning = false;
-        this.setState('ERROR');
-      });
-    } catch (error) {
-      this.isRunning = false;
-      this.pauseReason = null;
-      this.setState('ERROR');
-      getLogger().error('Monitoring startup failed', this.safeError(error));
-      throw error;
-    }
+    if (signal.aborted) throw new Error('Monitoring startup was stopped');
+    ready();
+    if (!signal.aborted) await this.runMonitoringLoop();
   }
-  
+
   /**
    * Reconcile the SQLite Resume Marker with Google Sheets column D.
    *
@@ -350,13 +369,24 @@ export class MonitoringEngine {
     );
   }
   
-  async stopMonitoring(): Promise<void> {
-    getLogger().info('Stopping monitoring...');
-    this.isRunning = false;
-    this.pauseReason = null;
-    if (this.state === 'PAUSED') this.setState('IDLE');
+  async stopMonitoring(exit = false): Promise<void> {
+    try {
+      await this.lifecycle.stop(() => {
+        this.isRunning = false;
+        this.pauseReason = null;
+        this.setState('STOPPING');
+      }, () => this.setState('IDLE', true), exit);
+      if (!exit && this.lifecycle.hold) throw new Error('Monitoring is on hold after an unresolved operation');
+    } catch (error) {
+      if (this.lifecycle.hold) this.setState('HOLD');
+      throw error;
+    }
   }
-  
+
+  runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+    return this.lifecycle.claimExclusive(operation);
+  }
+
   private async runMonitoringLoop(): Promise<void> {
     while (this.isRunning) {
       const measurement = this.beginCycleObservation();
@@ -374,8 +404,10 @@ export class MonitoringEngine {
           finally { if (poll) this.cyclePerformance?.sink.attempt(() => measurement.poll(poll.start, poll.time, interval * 1000, 'INTERVAL')); }
         }
       } catch (error) {
+        if (this.lifecycle.signal?.aborted) break;
         const context = error as { requestedMode?: SourceMode; effectiveMode?: SourceMode; filterName?: string; rowsHandedOff?: number };
         const policyFailure = await this.normalizeRuntimeControlFailure(error);
+        if (this.lifecycle.signal?.aborted) break;
         const decision = this.failurePolicy.decide(policyFailure, context);
         const modeFields = `requested=${diagnosticCode(context.requestedMode)} effective=${diagnosticCode(context.effectiveMode)}`;
         const sourceFields = context.filterName
@@ -478,6 +510,11 @@ export class MonitoringEngine {
         getLogger().warn('Config reload failed — using previous in-memory config.', this.safeError(e));
       }
 
+      if (this.lifecycle.signal?.aborted) {
+        outcome = 'STOP_REQUESTED';
+        return;
+      }
+
       // Resolve once and retain the exact source for the entire cycle. Injected
       // adapters remain fixed for Phase 2–9 fixtures and never construct FAST.
       const sourceStarted = cycleClock(measurement);
@@ -510,6 +547,11 @@ export class MonitoringEngine {
         const recovery = await this.recoverPendingExports({}, 'cycle', cycleCorrelation);
         if (measurement) observe(() => measurement.recovered(recovery.appended, recovery.reconciled, recovery.remaining));
       } finally { if (measurement) observe(() => measurement.span('cycle_recovery_ms', recoveryStarted)); }
+
+      if (this.lifecycle.signal?.aborted) {
+        outcome = 'STOP_REQUESTED';
+        return;
+      }
 
       // Reset per-cycle counters (persisted counters unaffected).
       this.cycleCounters = {
@@ -730,17 +772,20 @@ export class MonitoringEngine {
     const maxPages = this.config?.monitoring.maxPageScan || 10;
     const perPage = normalizeExportStrategy(this.config?.monitoring.exportStrategy) === 'PER_PAGE';
     let bufferedThisFilter = 0;
+    const signal = this.lifecycle.signal;
+    const ownsGeneration = () => this.lifecycle.signal === signal && !signal?.aborted;
     const request: SourceScanRequest = {
       filter,
       manualDateMode,
       maxPages,
       initialSyncMode,
-      shouldStop: () => !this.isRunning || groupShouldStop(),
+      shouldStop: () => !ownsGeneration() || !this.isRunning || groupShouldStop(),
       duplicateCheck,
       // Preserve Legacy lifecycle ordering: source preparation (including
       // filter application) must succeed before the scan state is exposed.
-      onScanStart: () => this.setState('SCANNING_PAGE'),
+      onScanStart: () => { if (ownsGeneration()) this.setState('SCANNING_PAGE'); },
       onPage: perPage ? async page => {
+        if (!ownsGeneration()) return;
         let accepted = 0;
         for (const raw of page.transactions) {
           if (!this.isRunning) break;
@@ -940,24 +985,43 @@ export class MonitoringEngine {
     correlation?: ExportCorrelation): Promise<PendingRecoveryResult> {
     const diagnostics = this.exportPerformance;
     const metric = diagnostics?.sink.attempt(() => diagnostics.enqueue(trigger, correlation ?? { run: this.performanceRun }));
-    const result = await this.exportWriterQueue.enqueue({
-      force: options.force,
-      batchSize: options.batchSize ?? this.config?.monitoring.batchSize ?? 1000,
-    }, metric);
-    // Every normal queued invocation carries its own result. A null count is
-    // still tolerated for the recovery owner's defensive RUNNING guard.
-    if (result.remaining !== null) this.exportStats.retryQueueCount = result.remaining;
-    if (result.reconciled > 0) this.resumeMarker = await this.sqliteService.getResumeMarker();
-    return result;
+    try {
+      return await this.lifecycle.write(async admission => {
+        const result = await this.exportWriterQueue.enqueue({
+          force: options.force,
+          batchSize: options.batchSize ?? this.config?.monitoring.batchSize ?? 1000,
+        }, metric, admission);
+        if (result.remaining !== null) this.exportStats.retryQueueCount = result.remaining;
+        if (result.reconciled > 0) this.resumeMarker = await this.sqliteService.getResumeMarker();
+        return result;
+      });
+    } catch (error) {
+      if (!(error instanceof WriteAdmissionClosed)) throw error;
+      if (metric) observe(() => metric.publish());
+      return { pendingFound: 0, alreadyRemote: 0, appended: 0, reconciled: 0,
+        remaining: null, skipped: 'STOPPED', failureClass: null };
+    }
   }
-  
-  private setState(newState: MonitoringState): void {
+
+  private setState(newState: MonitoringState, settled = false): void {
+    if (this.lifecycle.hold) newState = 'HOLD';
+    else if (!settled && this.lifecycle.stopping) newState = 'STOPPING';
     this.state = newState;
-    if (this.onStateChange) this.onStateChange(newState);
+    if (this.onStateChange) observe(() => this.onStateChange?.(newState));
   }
-  
+
   private sleep(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    const signal = this.lifecycle.signal;
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      signal?.addEventListener('abort', finish, { once: true });
+    });
   }
 
   /** Keep operator diagnostics useful without copying arbitrary error payloads or URLs into logs. */

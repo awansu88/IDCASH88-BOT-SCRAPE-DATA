@@ -1,0 +1,158 @@
+diff --git a/src/main/ipc-handlers.ts b/src/main/ipc-handlers.ts
+index a68a63c..f1280b5 100644
+--- a/src/main/ipc-handlers.ts
++++ b/src/main/ipc-handlers.ts
+@@ -36,6 +36,12 @@ export function registerIPCHandlers(services: Services) {
+     services.windowManager.sendToRenderer('monitoring:stats-updated', stats);
+   });
+   
++  const exclusive = <Args extends unknown[], Result>(handler: (...args: Args) => Promise<Result>) =>
++    async (...args: Args) => {
++      try { return await services.monitoringEngine.runExclusive(() => handler(...args)); }
++      catch (error: any) { return { success: false, error: error.message }; }
++    };
++
+   // Monitoring
+   ipcMain.handle('monitoring:start', async (_, panelUrl: string) => {
+     try {
+@@ -74,23 +80,23 @@ export function registerIPCHandlers(services: Services) {
+   });
+   
+   // Browser
+-  ipcMain.handle('browser:launch', async (_, panelUrl?: string) => {
++  ipcMain.handle('browser:launch', exclusive(async (_, panelUrl?: string) => {
+     try {
+       await services.playwrightService.launch(panelUrl);
+       return { success: true };
+     } catch (error: any) {
+       return { success: false, error: error.message };
+     }
+-  });
++  }));
+   
+-  ipcMain.handle('browser:close', async () => {
++  ipcMain.handle('browser:close', exclusive(async () => {
+     try {
+       await services.playwrightService.close();
+       return { success: true };
+     } catch (error: any) {
+       return { success: false, error: error.message };
+     }
+-  });
++  }));
+   
+   ipcMain.handle('browser:check-login', async () => {
+     try {
+@@ -120,7 +126,7 @@ export function registerIPCHandlers(services: Services) {
+     }
+   });
+   
+-  ipcMain.handle('google:save-config', async (_, sourceCredPath: string, spreadsheetId: string) => {
++  ipcMain.handle('google:save-config', exclusive(async (_, sourceCredPath: string, spreadsheetId: string) => {
+     try {
+       const credPath = await services.googleSheetsService.saveCredentialFile(sourceCredPath);
+       
+@@ -142,9 +148,9 @@ export function registerIPCHandlers(services: Services) {
+     } catch (error: any) {
+       return { success: false, error: error.message };
+     }
+-  });
++  }));
+   
+-  ipcMain.handle('google:test-connection', async (_, credPath: string, spreadsheetId: string) => {
++  ipcMain.handle('google:test-connection', exclusive(async (_, credPath: string, spreadsheetId: string) => {
+     try {
+       const result = await services.googleSheetsService.testConnection(credPath, spreadsheetId);
+       
+@@ -165,7 +171,7 @@ export function registerIPCHandlers(services: Services) {
+     } catch (error: any) {
+       return { success: false, error: error.message };
+     }
+-  });
++  }));
+   
+   ipcMain.handle('google:load-config', async () => {
+     try {
+@@ -262,17 +268,17 @@ export function registerIPCHandlers(services: Services) {
+ 
+   // --- Maintenance ------------------------------------------
+   ipcMain.handle('maintenance:db-health',        wrap(() => maint.getDbHealth()));
+-  ipcMain.handle('maintenance:vacuum',           wrap(() => maint.vacuum()));
+-  ipcMain.handle('maintenance:analyze',          wrap(() => maint.analyze()));
+-  ipcMain.handle('maintenance:reindex',          wrap(() => maint.reindex()));
++  ipcMain.handle('maintenance:vacuum',           exclusive(wrap(() => maint.vacuum())));
++  ipcMain.handle('maintenance:analyze',          exclusive(wrap(() => maint.analyze())));
++  ipcMain.handle('maintenance:reindex',          exclusive(wrap(() => maint.reindex())));
+   ipcMain.handle('maintenance:cleanup-preview',  wrap1<number>(async (days) => maint.cleanupPreview(days)));
+-  ipcMain.handle('maintenance:cleanup-execute',  wrap1<number>(async (days) => maint.cleanupExecute(days)));
++  ipcMain.handle('maintenance:cleanup-execute',  exclusive(wrap1<number>(async (days) => maint.cleanupExecute(days))));
+   ipcMain.handle('maintenance:resume-get',       wrap(() => maint.getResumeMarker()));
+-  ipcMain.handle('maintenance:resume-set',       wrap1<string>(async (v) => maint.setResumeMarker(v)));
+-  ipcMain.handle('maintenance:resume-reset',     wrap(() => maint.resetResumeMarker()));
++  ipcMain.handle('maintenance:resume-set',       exclusive(wrap1<string>(async (v) => maint.setResumeMarker(v))));
++  ipcMain.handle('maintenance:resume-reset',     exclusive(wrap(() => maint.resetResumeMarker())));
+   ipcMain.handle('maintenance:backup-list',      wrap(async () => maint.listBackups()));
+   ipcMain.handle('maintenance:backup-create',    wrap1<'db-only' | 'full'>(async (mode) => maint.createBackup(mode)));
+-  ipcMain.handle('maintenance:backup-restore',   wrap1<string>(async (p) => maint.restoreBackup(p)));
++  ipcMain.handle('maintenance:backup-restore',   exclusive(wrap1<string>(async (p) => maint.restoreBackup(p))));
+   ipcMain.handle('maintenance:logs-open',        wrap(() => maint.openLogsFolder()));
+   ipcMain.handle('maintenance:logs-clear',       wrap(() => maint.clearLogs()));
+   ipcMain.handle('maintenance:logs-export',      wrap(async () => {
+@@ -296,9 +302,9 @@ export function registerIPCHandlers(services: Services) {
+   ipcMain.handle('reset:window-layout',   wrap(() => reset.resetWindowLayout()));
+   ipcMain.handle('reset:ui-preferences',  wrap(() => reset.resetUiPreferences()));
+   ipcMain.handle('reset:cached-metadata', wrap(() => reset.resetCachedMetadata()));
+-  ipcMain.handle('reset:panel-session',   wrap(() => reset.resetPanelSession()));
+-  ipcMain.handle('reset:local-config',    wrap(() => reset.resetLocalConfig()));
+-  ipcMain.handle('reset:full',            wrap1<{ keepFilterProfiles: boolean; keepGoogleConfig: boolean }>(async (opts) => reset.resetFull(opts)));
++  ipcMain.handle('reset:panel-session',   exclusive(wrap(() => reset.resetPanelSession())));
++  ipcMain.handle('reset:local-config',    exclusive(wrap(() => reset.resetLocalConfig())));
++  ipcMain.handle('reset:full',            exclusive(wrap1<{ keepFilterProfiles: boolean; keepGoogleConfig: boolean }>(async (opts) => reset.resetFull(opts))));
+ 
+   // --- Filter Options (Bank / Payment dropdowns) ------------
+   const cachePath = services.appDirManager.getFilterOptionsCachePath();
+@@ -336,12 +342,12 @@ export function registerIPCHandlers(services: Services) {
+       return { payment: [], bank: [], agent: [], lastRefreshed: null };
+     }
+   }));
+-  ipcMain.handle('filter-options:refresh', wrap(async () => {
++  ipcMain.handle('filter-options:refresh', exclusive(wrap(async () => {
+     const opts = await services.playwrightService.readFilterOptions();
+     const payload = { ...opts, lastRefreshed: new Date().toISOString() };
+     fs2.writeFileSync(cachePath, JSON.stringify(payload, null, 2), 'utf8');
+     return payload;
+-  }));
++  })));
+ 
+   // --- Configuration Management ----------------------------
+   ipcMain.handle('config:export', wrap(async () => {
+@@ -359,7 +365,7 @@ export function registerIPCHandlers(services: Services) {
+     fs2.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
+     return { path: res.filePath };
+   }));
+-  ipcMain.handle('config:import', wrap(async () => {
++  ipcMain.handle('config:import', exclusive(wrap(async () => {
+     const res = await dialog.showOpenDialog({
+       filters: [{ name: 'JSON', extensions: ['json'] }],
+       properties: ['openFile']
+@@ -370,7 +376,7 @@ export function registerIPCHandlers(services: Services) {
+     if (payload.filterProfiles) await services.configManager.saveFilterProfiles(payload.filterProfiles);
+     if (payload.googleSheets)  await services.configManager.saveGoogleSheetsConfig(payload.googleSheets);
+     return { imported: true };
+-  }));
++  })));
+ 
+   logger.info('IPC handlers registered');
+ 
+@@ -378,8 +384,10 @@ export function registerIPCHandlers(services: Services) {
+   ipcMain.handle('app:restart', async () => {
+     try {
+       const { app: electronApp } = require('electron');
++      await services.monitoringEngine.stopMonitoring();
++      await services.monitoringEngine.stopMonitoring(true);
+       electronApp.relaunch();
+-      electronApp.exit(0);
++      electronApp.quit();
+       return { success: true };
+     } catch (error: any) { return { success: false, error: error.message }; }
+   });

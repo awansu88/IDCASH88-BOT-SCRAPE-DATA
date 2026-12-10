@@ -53,7 +53,7 @@ async function adapterFixture(overrides = {}) {
     const actual = await f.adapter.scan(f.request);
     assert.deepStrictEqual(f.calls.apply, [[
       { name: filter.name, agent: filter.agent, depositType: filter.depositType },
-      { manualDateMode },
+      { manualDateMode, shouldStop: f.shouldStop },
     ]]);
     assert.strictEqual(f.calls.stop[0], f.shouldStop);
     assert.strictEqual(f.calls.duplicate[0], f.duplicateCheck);
