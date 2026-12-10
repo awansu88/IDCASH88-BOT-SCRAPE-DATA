@@ -1,0 +1,5 @@
+# P1-T03 candidate source-integrity exception
+
+The [P1-T03 engine patch](../../../../scripts/support/p1-t03/monitoring-engine.ts.patch) is a separate candidate for independent technical and owner review. It adds observations to the existing run loop, source selection, recovery, scheduler slots, profile assignment, the unchanged `Promise.all` barrier, post-cycle export, statistics, and error paths.
+
+The verifier obtains the exact approved P1-T02 source, proves the preceding original Hotfix 13H digest, approved R2 patch and approved T02 patch, authenticates the pinned digest of the T03 artifact, applies that one-file patch, and compares the entire normalized source. All six previously approved static patch artifacts and historical references are unchanged. Existing R2/T02 engine mutations are checked through the extended chain. New mutations reject removing the barrier await, increasing the worker cap, changing assignment order, changing a timing field, and registering an unauthorized file.

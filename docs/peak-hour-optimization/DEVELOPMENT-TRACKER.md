@@ -6,7 +6,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
-| 1 | ACTIVE — P1-T02 R1 SUBMITTED FOR REVIEW |
+| 1 | ACTIVE — P1-T03 R1 SUBMITTED FOR REVIEW |
 | 2A | NOT STARTED |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
@@ -15,6 +15,21 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 5 | NOT STARTED |
 | 6 | CONDITIONAL / NOT AUTHORIZED |
 | 7 | NOT STARTED |
+
+## Current authoritative task status
+
+| Task or finding | Current disposition |
+| --- | --- |
+| P1-T01 R3 | Owner-approved for development, with PASS correction verdict. The three R2 exceptions are approved. Remaining AC-04 is deferred to mandatory P1-T04 validation. |
+| P1-T02 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner subsequently approved the checkpoint and its three exceptions for development. Remaining AC-10 is deferred to mandatory P1-T04 validation. |
+| P1-T03 R1 | Active. Implementation submitted for independent technical review. Implementation owner approval is pending. |
+| P1-02 and P1-09 | OPEN — comprehensive overhead and sustained integrated multi-profile validation at P1-T04. |
+| P1-11 and P1-13 | OPEN — returned-cell counting cost and comprehensive observation-loss accounting at P1-T04. |
+| P1-14 | Accepted documented limitation. Exceptional export-count availability depends on an existing observable business result. |
+| P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
+| Future work | P1-T04, Phase 2A and all subsequent tasks are unauthorized. Merge, release and deployment are unauthorized. |
+
+## Historical checkpoint records
 
 ## P0A-T01 R1
 
@@ -103,3 +118,11 @@ The R2 short fixture reached **+10.928034112%** ON versus OFF before flush and *
 The owner approved P1-T01 R3 for development scope, with a PASS correction verdict, and approved the three R2 controlled exceptions. Remaining P1-T01 AC-04 evidence is deferred to mandatory P1-T04 validation. P1-02 remains open for comprehensive overhead validation and P1-09 remains open for integrated multi-profile validation, both at P1-T04. The deferrals do not waive either requirement or the proposed overhead budget.
 
 P1-T02 R1 adds export observations only and is submitted for independent technical review on Draft PR #24. The three new candidate integrity patches require technical and owner review. Implementation owner approval remains pending. See the [P1-T02 report](P1-T02-R1-EXPORT-INSTRUMENTATION.md) and [retained validation](evidence/P1-T02-R1/VALIDATION.md). P1-T03, P1-T04 and subsequent tasks, merge, release, and deployment remain unauthorized.
+
+## P1-T03 R1
+
+Cycle and main-process observations only. See the [cycle and system report](P1-T03-R1-CYCLE-SYSTEM-INSTRUMENTATION.md), [retained validation](evidence/P1-T03-R1/VALIDATION.md) and [candidate exception](evidence/P1-T03-R1/EXCEPTION.md). The P1-T03 candidate patch awaits independent review and owner approval.
+
+### Additional mandatory P1-T04 validation
+
+In addition to the mandatory obligations recorded above, exercise all-OFF versus frozen and all-ON versus all-OFF, plus independently relevant stream combinations. Use sustained representative workloads with normal asynchronous flushes, existing FAST/LEGACY limits, global synchronization and PER_PAGE/BATCHED behavior. Include exact business parity and cross-stream correlation, returned-cell counting cost, queue pressure, known drops, uncertain writes, suppressed observations, and observation-creation failures across streams. Collect CPU, RSS, heap, and event-loop observations and report absolute/relative latency with repeated samples and dispersion. Keep reproducible formal provenance commands. The proposed 5% budget remains in effect. The P1-T03 short correctness demonstration does not satisfy sustained integration or overhead validation.

@@ -66,7 +66,7 @@ function rowState(sqlite) {
     process_date, filter_profile, export_status FROM transactions ORDER BY rowid`).all();
 }
 
-async function exercise(directory, dist, scenario = {}, performanceService, exportService) {
+async function exercise(directory, dist, scenario = {}, performanceService, exportService, cycleService) {
   require(path.join(dist, 'services/logger-service')).getLogger = noLog;
   const { MonitoringEngine } = require(path.join(dist, 'services/monitoring-engine'));
   const { FingerprintGenerator } = require(path.join(dist, 'services/fingerprint-generator'));
@@ -134,9 +134,36 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       };
     }
   }
-  const engine = new MonitoringEngine(session, { getEnabledProfiles: () => [profile] },
+  const profiles = scenario.emptyProfiles ? [] : scenario.multiple
+    ? [profile, { ...profile, id: 'PRIVATE_PROFILE_TWO', name: 'PRIVATE_SECOND' },
+      { ...profile, id: 'PRIVATE_PROFILE_THREE', name: 'PRIVATE_THIRD' }] : [profile];
+  const engine = new MonitoringEngine(session, { getEnabledProfiles: () => profiles },
     new TransactionValidator(), fingerprint, sqlite, sheets, { loadAppConfig: async () => settings, loadGoogleSheetsConfig: async () => null },
-    undefined, performanceService, exportService);
+    undefined, performanceService, exportService, cycleService);
+  if (scenario.multiple || scenario.profileUnavailable || scenario.cycleWorkDelay) {
+    const processFilter = engine.processFilter.bind(engine);
+    let releaseFirst;
+    const thirdSettled = new Promise(resolve => { releaseFirst = resolve; });
+    engine.processFilter = async (filter, ...args) => {
+      const index = profiles.indexOf(filter);
+      trace.push(['profile-start', index]);
+      try {
+        if (scenario.profileUnavailable) throw Object.assign(new Error('PRIVATE_PROFILE_FAILURE'), { isProfileUnavailable: true });
+        if (scenario.multiple && scenario.mode !== 'LEGACY' && index === 0) await thirdSettled;
+        if (scenario.cycleWorkDelay) await new Promise(resolve => setTimeout(resolve, scenario.cycleWorkDelay));
+        return await processFilter(filter, ...args);
+      } finally {
+        trace.push(['profile-end', index]);
+        if (index === 2) releaseFirst();
+      }
+    };
+  }
+  if (scenario.loop) {
+    engine.sleep = async milliseconds => {
+      trace.push(['sleep', milliseconds]);
+      engine.isRunning = false;
+    };
+  }
   if (scenario.sqliteFailure) sqlite.claimTransaction = async () => { throw privateError; };
   const selector = engine.sourceModeSelector;
   const select = selector.selectForCycle.bind(selector);
@@ -153,7 +180,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       scanner.getActivePageFromDom = async () => legacyIndex + 1;
       scanner.hasNextPage = async () => legacyIndex + 1 < pages.length;
       scanner.navigateAndVerify = async () => { legacyIndex++; };
-      adapter = new LegacyBrowserSourceAdapter({ getPage: () => page, applyFilter: async () => {} }, () => scanner);
+      adapter = new LegacyBrowserSourceAdapter({ getPage: () => page, applyFilter: async () => { legacyIndex = 0; } }, () => scanner);
     }
     return { ...selection, source: {
       maxConcurrentScans: adapter.maxConcurrentScans,
@@ -193,12 +220,20 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       remote.push([raw.userName, raw.amount, fp.slice(0, 8).toUpperCase(), raw.processDate]);
     }
     engine.isRunning = true;
-    const service = performanceService ?? exportService;
+    const service = performanceService ?? exportService ?? cycleService;
     if (service) engine.performanceRun = service.id();
     const start = performance.now();
     let failure;
     try {
-      if (scenario.startup) {
+      if (scenario.restart) {
+        engine.isRunning = false;
+        engine.runMonitoringLoop = async () => {};
+        for (let i = 0; i < 2; i++) {
+          await engine.startMonitoring(panel);
+          await engine.runMonitoringCycle();
+          await engine.stopMonitoring();
+        }
+      } else if (scenario.startup) {
         engine.isRunning = false;
         engine.runMonitoringLoop = async () => {};
         await engine.startMonitoring(panel);
@@ -206,7 +241,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         sqlite.getPendingExports = async () => { throw privateError; };
         await engine.recoverPendingExports();
       } else {
-        await engine.runMonitoringCycle();
+        if (scenario.loop) {
+          await engine.runMonitoringLoop();
+          trace.push(['loop-state', engine.getState()]);
+        } else await engine.runMonitoringCycle();
         if (scenario.retry) {
           await engine.recoverPendingExports();
           await engine.recoverPendingExports({ force: true });
@@ -222,6 +260,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     const flushStart = performance.now();
     if (performanceService) await performanceService.sink.flush();
     if (exportService) await exportService.sink.flush();
+    if (cycleService) await cycleService.sink.flush();
     const flushMs = performance.now() - flushStart;
     return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(), failure },
       processingMs, flushMs };
@@ -564,6 +603,7 @@ if (require.main === module) (async () => {
       console.log('Validation mode: FORMAL THREE-WAY');
       await parity(temporary, baseline);
       await require('./support/p1-t02/export-tests').parity(temporary, baseline);
+      await require('./support/p1-t03/cycle-tests').parity(temporary, baseline);
       console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {

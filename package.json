@@ -40,6 +40,7 @@
     "test:adaptive-deposit:sqlite": "npm run build:main && cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/verify-adaptive-deposit-sqlite.js",
     "test:page-performance": "npm run build:main && cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/verify-page-performance.js",
     "test:export-performance": "npm run build:main && cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/verify-export-performance.js",
+    "test:cycle-performance": "npm run build:main && cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/verify-cycle-performance.js",
     "validate:page-performance": "npm run build:main && cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/verify-page-performance.js --require-frozen",
     "test:logging-redaction": "npm run build:main && node scripts/verify-sensitive-logging.js",
     "test:adaptive-deposit": "npm run build:main && node scripts/verify-adaptive-deposit-parser.js",
