@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T01 R1 ONLY |
+| 2A | ACTIVE — P2A-T01 R2 ONLY |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -20,12 +20,13 @@ Blueprint Revision 1.2, dated December 10, 2026.
 
 | Task or finding | Current disposition |
 | --- | --- |
-| P1-T01 R3 | Owner-approved for development, with PASS correction verdict. The three R2 exceptions are approved. Remaining AC-04 is deferred to mandatory P1-T04 validation. |
-| P1-T02 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner subsequently approved the checkpoint and its three exceptions for development. Remaining AC-10 is deferred to mandatory P1-T04 validation. |
-| P1-T03 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner approved the checkpoint and its monitoring-engine exception for development. AC-11 and AC-13 were deferred to P1-T04. |
+| P1-T01 R3 | Owner-approved for development, with PASS correction verdict. The three R2 exceptions are approved. AC-04 closed in tested scope at P1-T04. |
+| P1-T02 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner subsequently approved the checkpoint and its three exceptions for development. AC-10 closed in tested scope at P1-T04. |
+| P1-T03 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner approved the checkpoint and its monitoring-engine exception for development. AC-11 and AC-13 closed in tested scope at P1-T04. |
 | P1-T04 R1 | Historical technical verdict CONDITIONAL PASS. Owner accepted the reviewed correctness evidence and approved the monitoring-engine controlled exception. Final implementation and Phase 1 approval were not granted. |
 | P1-T04 R2 | Historical CONDITIONAL PASS. Owner approved for development and granted qualified Phase 1 completion with an explicit performance exception. |
-| P2A-T01 R1 | Authorized lifecycle coordinator foundation. Independent technical review and implementation owner approval pending. |
+| P2A-T01 R1 | Final independent verdict CORRECTION REQUIRED. Final owner approval not granted. Authorized correction baseline only. Five candidate patch digests independently verified, with exception approval pending. |
+| P2A-T01 R2 | Authorized targeted lifecycle settlement hardening. Independent technical review and implementation owner approval pending. |
 | Historical deferred acceptance | P1-T01 AC-04, P1-T02 AC-10, P1-T03 AC-11 and AC-13 closed in the tested scope. |
 | Phase 3 performance debt | P1-02 OPEN, P1-21 PARTIAL and P1-T04 AC-28 NOT MET. Mandatory revalidation in Phase 3. Proposed enabled overhead target remains at most 5%. Diagnostics default OFF. |
 | P1-02 | OPEN — R2 matched core all-ON overhead +11.24%, versus +19.17% matched R1. Four of eleven R2 workloads were within 5%. |
@@ -153,3 +154,7 @@ The [R2 implementation report](P1-T04-R2-DIAGNOSTICS-COMPLETION-OPTIMIZATION.md)
 ## P2A-T01 R1
 
 The [lifecycle coordinator report](P2A-T01-R1-LIFECYCLE-COORDINATOR.md) records the local settlement boundary, in-process HOLD and remaining durable safety work. Phase 3 must reassess disabled and enabled overhead, contributor attribution, sustained resource usage, representative workloads, native Windows and authorized production validation. The R2 isolated core measured +11.24% enabled and +6.18% disabled overhead. The local fixture measured +12.12% disabled. Four of eleven workloads met the proposed enabled budget. Production diagnostics are not authorized for continuous all-ON use.
+
+## P2A-T01 R2
+
+The [R2 report](P2A-T01-R2-LIFECYCLE-SETTLEMENT-HARDENING.md) is the current correction record. R1 artifacts and evidence are historical. P2A-T02 and subsequent tasks, merge, release and deployment remain unauthorized.

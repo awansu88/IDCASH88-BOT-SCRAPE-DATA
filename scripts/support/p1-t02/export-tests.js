@@ -25,19 +25,31 @@ async function parity(temporary, baseline, reference = 'verified frozen') {
     ['pending-business-exception', { manualFailure: true }],
   ]) {
     const scenario = { traceSqlite: true, ...extra };
+    const intentionalHold = extra.writeFailure || extra.finalizeFailure;
     const offDir = path.join(temporary, 'export-' + name + '-off');
     const off = await exercise(offDir, current, scenario);
     assert.equal(exportRecords(offDir).length, 0);
     if (baseline) {
       const old = await exercise(path.join(temporary, 'export-' + name + '-frozen'), baseline, scenario);
-      if (!extra.writeFailure) assert.deepEqual(off.business, old.business, name + ' frozen/candidate');
-      else assert(old.business.trace.some(([kind]) => kind === 'sheets-update'));
+      if (!intentionalHold) assert.deepEqual(off.business, old.business, name + ' frozen/candidate');
+      else {
+        const throughUpdate = business => {
+          const index = business.trace.findIndex(([kind]) => kind === 'sheets-update');
+          assert(index >= 0, 'initial update is required');
+          return business.trace.slice(0, index + 1);
+        };
+        assert.deepEqual(throughUpdate(off.business), throughUpdate(old.business), name + ' exact admission prefix');
+        const firstIdentity = ({ export_status, ...identity }) => identity;
+        assert.deepEqual(firstIdentity(off.business.rows[0]), firstIdentity(old.business.rows[0]));
+        assert.equal(off.business.marker, null);
+        assert.equal(off.business.failure, old.business.failure);
+      }
     }
-    if (extra.writeFailure) {
+    if (intentionalHold) {
       assert.equal(off.business.trace.filter(([kind]) => kind === 'sheets-update').length, 1);
       assert.equal(off.business.rows.length, 1);
       assert.equal(off.business.rows[0].export_status, 'pending');
-      assert.equal(off.business.remote.length, Number(extra.writeFailure === 'ambiguous'));
+      assert.equal(off.business.remote.length, Number(extra.writeFailure === 'ambiguous' || Boolean(extra.finalizeFailure)));
     }
     for (const [pageOn, exportOn] of [[true, false], [false, true], [true, true]]) {
       const dir = path.join(temporary, `export-${name}-${pageOn}-${exportOn}`);
@@ -131,7 +143,7 @@ async function parity(temporary, baseline, reference = 'verified frozen') {
         assert.equal(records[0].pending_selected_count, null);
       }
     }
-    console.log(`PASS export activation: ${name} (four combinations${baseline ? ', ' + (extra.writeFailure ? 'intentional HOLD expectation' : reference) : ''})`);
+    console.log(`PASS export activation: ${name} (four combinations${baseline ? ', ' + (intentionalHold ? 'intentional HOLD with exact admission prefix' : reference) : ''})`);
   }
 }
 

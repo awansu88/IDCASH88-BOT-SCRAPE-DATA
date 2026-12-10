@@ -125,6 +125,7 @@ export class PendingExportRecovery {
       } catch {
         result.failureClass = 'LOCAL_FINALIZATION';
         this.scheduleBackoff();
+        admission?.unresolved('REMOTE_MATCH_FINALIZATION');
         logger.error('[PENDING RECOVERY] failure=LOCAL_FINALIZATION stage=remote-reconciliation');
         break;
       }
@@ -155,6 +156,7 @@ export class PendingExportRecovery {
         break;
       }
 
+      let finalizationStage: 'EXPORT_STATUS' | 'RESUME_MARKER' = 'EXPORT_STATUS';
       try {
         const finalizeStarted = exportSpan(metric);
         try {
@@ -163,6 +165,7 @@ export class PendingExportRecovery {
           );
         } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
         result.reconciled += missing.length;
+        finalizationStage = 'RESUME_MARKER';
         const marker = this.keyId(missing[missing.length - 1].transactionFingerprint);
         const markerStarted = exportSpan(metric);
         try { await this.sqliteService.saveResumeMarker(marker); }
@@ -170,6 +173,7 @@ export class PendingExportRecovery {
       } catch {
         result.failureClass = 'LOCAL_FINALIZATION';
         this.scheduleBackoff();
+        admission?.unresolved(finalizationStage);
         logger.error('[PENDING RECOVERY] failure=LOCAL_FINALIZATION stage=post-append');
         break;
       }

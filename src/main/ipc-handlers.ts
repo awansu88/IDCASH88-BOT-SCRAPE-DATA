@@ -384,10 +384,10 @@ export function registerIPCHandlers(services: Services) {
   ipcMain.handle('app:restart', async () => {
     try {
       const { app: electronApp } = require('electron');
-      await services.monitoringEngine.stopMonitoring();
-      await services.monitoringEngine.stopMonitoring(true);
-      electronApp.relaunch();
-      electronApp.quit();
+      await services.monitoringEngine.restartMonitoring(() => {
+        electronApp.relaunch();
+        electronApp.quit();
+      });
       return { success: true };
     } catch (error: any) { return { success: false, error: error.message }; }
   });

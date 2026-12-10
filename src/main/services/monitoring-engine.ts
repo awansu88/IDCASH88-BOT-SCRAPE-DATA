@@ -383,12 +383,20 @@ export class MonitoringEngine {
     }
   }
 
+  restartMonitoring(quit: () => void): Promise<void> {
+    return this.lifecycle.restart(() => {
+      this.isRunning = false;
+      this.pauseReason = null;
+      this.setState('STOPPING');
+    }, () => this.setState('IDLE', true), quit);
+  }
+
   runExclusive<T>(operation: () => Promise<T>): Promise<T> {
     return this.lifecycle.claimExclusive(operation);
   }
 
   private async runMonitoringLoop(): Promise<void> {
-    while (this.isRunning) {
+    while (this.isRunning && !this.lifecycle.signal?.aborted) {
       const measurement = this.beginCycleObservation();
       try {
         await this.runMonitoringCycle(measurement ?? null);
@@ -593,7 +601,11 @@ export class MonitoringEngine {
       const batched = diagnostics && normalizeExportStrategy(this.config?.monitoring.exportStrategy) !== 'PER_PAGE';
       let nextFilterIndex = 0;
       let groupAbortRequested = false;
-      let fatalError: any = null;
+      let fatalError: { error: unknown } | undefined;
+      const abortGroup = (error: unknown) => {
+        groupAbortRequested = true;
+        fatalError ??= { error };
+      };
       const runWorker = async (): Promise<void> => {
         const worker = measurement && this.cyclePerformance?.sink.attempt(() => measurement.worker());
         try {
@@ -630,8 +642,7 @@ export class MonitoringEngine {
               // A concurrent acquisition error is cycle-fatal: request peer stop,
               // settle every already-running filter, and start no queued filter.
               if (error?.isCycleFatal || concurrency > 1) {
-                groupAbortRequested = true;
-                fatalError ??= error;
+                abortGroup(error);
                 getLogger().error(`Cycle aborted (fatal): ${profileTag(filter.name)}`, this.safeError(error));
                 return;
               }
@@ -647,14 +658,17 @@ export class MonitoringEngine {
       const schedulers: Promise<void>[] = [];
       const dispatchStarted = cycleClock(measurement);
       if (measurement && dispatchStarted !== undefined) observe(() => measurement.dispatchWorkers(dispatchStarted));
-      for (let worker = 0; worker < concurrency; worker++) schedulers.push(runWorker());
+      for (let worker = 0; worker < concurrency; worker++) schedulers.push(runWorker().catch(abortGroup));
       const barrierStarted = cycleClock(measurement);
-      try { await Promise.all(schedulers); }
-      finally { if (measurement) observe(() => measurement.barrier(barrierStarted)); }
+      await Promise.allSettled(schedulers);
+      if (measurement) observe(() => measurement.barrier(barrierStarted));
       if (fatalError) {
-        fatalError.requestedMode = selection.requestedMode;
-        fatalError.effectiveMode = selection.effectiveMode;
-        throw fatalError;
+        const { error } = fatalError;
+        if (error && typeof error === 'object') observe(() => Object.assign(error, {
+          requestedMode: selection.requestedMode,
+          effectiveMode: selection.effectiveMode,
+        }));
+        throw error;
       }
 
       const unavailableProfileNames = unavailableByIndex.filter((name): name is string => name !== undefined);

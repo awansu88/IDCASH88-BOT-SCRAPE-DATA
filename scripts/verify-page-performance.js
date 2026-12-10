@@ -647,6 +647,11 @@ module.exports = { exercise, csv, current, profile, privateError, inFlightAccoun
 if (require.main === module) (async () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'idcash88-p1-r2-'));
   try {
+    const lifecycleMode = process.argv.includes('--p2a-t01');
+    if (lifecycleMode) {
+      assert(process.argv.includes('--require-frozen') && process.argv.includes('--integration'),
+        'P2A-T01 requires formal frozen and mandatory integrated validation');
+    }
     if (process.argv.includes('--require-frozen')) {
       assert(!process.argv.includes('--benchmark'), 'Benchmark and formal validation are separate modes');
       const baseline = buildFrozen(process.env.P1_FROZEN_CHECKOUT, temporary, root);
@@ -669,7 +674,20 @@ if (require.main === module) (async () => {
           await integrated(path.join(temporary, 'r1-comparison'), baseline, review);
         }
       }
-      console.log('Formal three-way validation: SATISFIED');
+      if (lifecycleMode) {
+        console.log('FORMAL FROZEN BUSINESS PARITY: SATISFIED');
+        require('./support/p1-t01-r2/mutations')(root, temporary);
+        require('./support/p1-t02/mutations')(root);
+        require('./support/p2a-t01-r2/formal-negatives')();
+        const { requireCompletion } = require('./support/p2a-t01-r2/formal-gate');
+        const safety = spawnSync(process.execPath, [path.join(__dirname, 'verify-cycle-performance.js')], {
+          env: process.env, encoding: 'utf8', timeout: 90_000,
+        });
+        process.stdout.write(safety.stdout ?? '');
+        process.stderr.write(safety.stderr ?? '');
+        requireCompletion(safety);
+        console.log('P2A-T01 SAFETY VALIDATION: SATISFIED');
+      } else console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {
       console.log('Validation mode: TWO-WAY');

@@ -3,7 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t01/integrity');
+const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t01-r2/integrity');
 const { frozen, hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 
 const ROOT = path.resolve(__dirname, '..');

@@ -4,8 +4,10 @@ export class WriteAdmissionClosed extends Error {
 
 export interface WriteAdmission {
   check(): void;
-  unresolved(): void;
+  unresolved(reason?: 'REMOTE_OUTCOME' | 'EXPORT_STATUS' | 'RESUME_MARKER' | 'REMOTE_MATCH_FINALIZATION'): void;
 }
+
+type HoldReason = 'REMOTE_OUTCOME' | 'EXPORT_STATUS' | 'RESUME_MARKER' | 'REMOTE_MATCH_FINALIZATION' | 'DEADLINE';
 
 interface MonitoringRun {
   controller: AbortController;
@@ -18,7 +20,8 @@ export class MonitoringLifecycle {
   private writes = new Set<Promise<unknown>>();
   private settlement?: Promise<void>;
   private closed = false;
-  private held = false;
+  private readonly held = new Set<HoldReason>();
+  private restarting = false;
   private exiting = false;
   private exclusive = false;
 
@@ -26,10 +29,18 @@ export class MonitoringLifecycle {
 
   get signal(): AbortSignal | undefined { return this.run?.controller.signal; }
   get stopping(): boolean { return Boolean(this.settlement); }
-  get hold(): boolean { return this.held; }
+  get hold(): boolean { return this.held.size > 0; }
+  get holdReasons(): readonly HoldReason[] { return [...this.held]; }
+
+  private establishHold(reason: HoldReason): void {
+    this.held.add(reason);
+    this.closed = true;
+    this.run?.controller.abort();
+    this.onHold();
+  }
 
   reserve(): MonitoringRun {
-    if (this.run || this.writes.size || this.exclusive || this.stopping || this.held || this.exiting) {
+    if (this.run || this.writes.size || this.exclusive || this.stopping || this.hold || this.exiting) {
       throw new Error('Monitoring lifecycle is busy or on hold');
     }
     this.closed = false;
@@ -46,7 +57,7 @@ export class MonitoringLifecycle {
   }
 
   async claimExclusive<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.run || this.writes.size || this.exclusive || this.stopping || this.held || this.exiting) {
+    if (this.run || this.writes.size || this.exclusive || this.stopping || this.hold || this.exiting) {
       throw new Error('Monitoring lifecycle must be settled first');
     }
     this.exclusive = true;
@@ -56,16 +67,11 @@ export class MonitoringLifecycle {
 
   write<T>(operation: (admission: WriteAdmission) => Promise<T>): Promise<T> {
     const run = this.run;
-    const admission = {
+    const admission: WriteAdmission = {
       check: () => {
-        if (this.closed || this.held || this.exiting || this.exclusive || this.run !== run) throw new WriteAdmissionClosed();
+        if (this.closed || this.hold || this.exiting || this.exclusive || this.run !== run) throw new WriteAdmissionClosed();
       },
-      unresolved: () => {
-        this.held = true;
-        this.closed = true;
-        run?.controller.abort();
-        this.onHold();
-      },
+      unresolved: (reason = 'REMOTE_OUTCOME') => this.establishHold(reason),
     };
     const task = Promise.resolve().then(() => {
       admission.check();
@@ -78,16 +84,33 @@ export class MonitoringLifecycle {
   }
 
   stop(onStopping: () => void, onSettled: () => void, exit = false, timeoutMs = 15_000): Promise<void> {
-    if (exit) this.exiting = true;
-    if (this.settlement) return this.settlement;
     if (this.exclusive) return Promise.reject(new Error('Exclusive operation is active'));
+    if (exit && this.restarting) return Promise.reject(new Error('Restart is already settling'));
+    if (exit) this.exiting = true;
+    return this.settle(onStopping, onSettled, timeoutMs);
+  }
+
+  async restart(onStopping: () => void, onSettled: () => void, quit: () => void): Promise<void> {
+    if (this.exclusive || this.exiting || this.hold) throw new Error('Restart is blocked by lifecycle ownership or HOLD');
+    this.exiting = true;
+    this.restarting = true;
+    try {
+      await this.settle(onStopping, onSettled, 15_000);
+      if (this.hold) throw new Error('Restart is blocked by unresolved HOLD');
+    } finally {
+      this.restarting = false;
+    }
+    quit();
+  }
+
+  private settle(onStopping: () => void, onSettled: () => void, timeoutMs: number): Promise<void> {
+    if (this.settlement) return this.settlement;
     this.closed = true;
     const run = this.run;
     let timer: ReturnType<typeof setTimeout>;
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        this.held = true;
-        this.onHold();
+        this.establishHold('DEADLINE');
         reject(new Error('Monitoring settlement timed out'));
       }, timeoutMs);
     });

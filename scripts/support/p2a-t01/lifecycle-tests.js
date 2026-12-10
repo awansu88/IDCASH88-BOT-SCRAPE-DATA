@@ -269,3 +269,6 @@ module.exports = async temporary => {
   await coordinatorTimeout();
   await stopDuringExport(temporary);
 };
+
+module.exports.fixture = fixture;
+module.exports.gate = gate;

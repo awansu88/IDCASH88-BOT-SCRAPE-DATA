@@ -158,7 +158,7 @@ async function fastCases(){
     assert.strictEqual(result.terminationReason,scenario==='valid'?'MAX_SCAN_REACHED':scenario==='login'?'SESSION_EXPIRED':'UNSAFE_RESPONSE');check();
   }
 }
-const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t01/integrity');
+const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t01-r2/integrity');
 const { hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 // Ignore only checkout newline conversion; every other source byte remains protected.
 const normalizeNewlines=source=>source.replace(/\r\n/g,'\n');
