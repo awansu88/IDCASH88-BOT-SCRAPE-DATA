@@ -78,23 +78,36 @@ export function cpuValues(cpu: NodeJS.CpuUsage, duration: number | null): Values
     process_cpu_percent: duration !== null && duration > 0 ? (user + system) * 100 / duration : null };
 }
 
-/** One reusable delay histogram per service; an overlapping cycle does not own it. */
+type DelayHistogram = Pick<IntervalHistogram, 'enable' | 'disable' | 'reset' | 'count' | 'mean' | 'max' | 'percentile'>;
+
+/** One delay histogram per service, with exclusive ownership and bounded cleanup. */
 export class CycleSystemProbe {
-  private histogram?: IntervalHistogram;
+  private histogram?: DelayHistogram;
   private active?: object;
+  private mayBeEnabled = false;
+  private quarantined = false;
   private closed = false;
+
+  constructor(private readonly createHistogram: () => DelayHistogram =
+    () => monitorEventLoopDelay({ resolution: delayResolutionMs })) {}
 
   begin(): (duration: number | null) => Values {
     const memory = observe(() => process.memoryUsage());
     const cpu = observe(() => process.cpuUsage());
     const loop = observe(() => performance.eventLoopUtilization());
     const token = {};
-    if (!this.closed && !this.active) observe(() => {
-      this.histogram ??= monitorEventLoopDelay({ resolution: delayResolutionMs });
-      this.histogram.reset();
-      this.histogram.enable();
-      this.active = token;
-    });
+    if (!this.closed && !this.active && !this.quarantined) {
+      try {
+        this.histogram ??= this.createHistogram();
+        this.histogram.reset();
+        // An injected enable may activate the monitor and then throw.
+        this.mayBeEnabled = true;
+        this.histogram.enable();
+        this.active = token;
+      } catch {
+        if (this.histogram) this.disableHistogram();
+      }
+    }
     return duration => {
       const delay = this.active === token ? this.release() : undefined;
       const end = observe(() => process.memoryUsage());
@@ -111,18 +124,29 @@ export class CycleSystemProbe {
   }
 
   private release(): Values | undefined {
-    this.active = undefined;
     const histogram = this.histogram;
-    if (!histogram) return undefined;
-    return observe(() => {
-      try { return delayValues(histogram); }
-      finally { histogram.disable(); }
-    });
+    const delay = histogram && observe(() => delayValues(histogram));
+    return this.disableHistogram() ? delay : undefined;
+  }
+
+  private disableHistogram(): boolean {
+    try {
+      this.histogram?.disable();
+      this.mayBeEnabled = false;
+      return true;
+    } catch {
+      this.quarantined = true;
+      return false;
+    } finally {
+      this.active = undefined;
+    }
   }
 
   close(): void {
+    if (this.closed) return;
     this.closed = true;
-    if (this.active) this.release();
+    // A failed observation cleanup gets one final attempt at close.
+    if (this.mayBeEnabled) this.disableHistogram();
   }
 }
 
@@ -265,8 +289,11 @@ export class CycleMeasurement {
   }
 
   private emit(type: Type, timestamp: string, fields: Values): void {
-    const record: Values = { ...this.modes, ...fields, schema_version: 1, timestamp,
-      record_id: this.service.id(), record_type: type, run_id: this.run, cycle_id: this.id };
+    const record = this.service.sink.attempt((): Values => ({
+      ...this.modes, ...fields, schema_version: 1, timestamp,
+      record_id: this.service.id(), record_type: type, run_id: this.run, cycle_id: this.id,
+    }));
+    if (!record) return;
     this.service.sink.submit({ serialize: () => columns.map(field => {
       const value = record[field];
       return csvCell(typeof value === 'number' ? (Number.isFinite(value) ? Number(value.toFixed(3)) : null) : value ?? null);

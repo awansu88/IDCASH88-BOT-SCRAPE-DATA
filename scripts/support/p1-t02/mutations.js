@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { frozen, reviewed } = require('../p1-t01-r2/integrity');
-const { hasCycleException, verifyCycleCandidate } = require('../p1-t03/integrity');
+const { hasCycleException, verifyIntegrationCandidate } = require('../p1-t04/integrity');
 const { verifyExportCandidate } = require('./integrity');
 
 module.exports = function mutations(root) {
@@ -18,10 +18,10 @@ module.exports = function mutations(root) {
     const actual = readFileSync(path.join(root, file), 'utf8');
     const expected = reference === frozen ? '7c0c61f9c33062a9c4e30e373d34ef09318add6f910adbb467792a458c63e1d7' : undefined;
     assert(actual.includes(before));
-    const verify = hasCycleException(file) ? verifyCycleCandidate : verifyExportCandidate;
+    const verify = hasCycleException(file) ? verifyIntegrationCandidate : verifyExportCandidate;
     verify(root, file, reference, actual, expected);
     assert.throws(() => verify(root, file, reference, actual.replace(before, after), expected),
-      /Unexpected protected source outside the exact P1-T0[23] candidate/);
+      /Unexpected protected source outside the exact P1-T0[24] candidate/);
   }
   console.log('PASS export integrity: 5 mutations rejected (payload, marker, await, API failure category, trigger)');
 };

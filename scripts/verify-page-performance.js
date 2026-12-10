@@ -1,5 +1,6 @@
 /** Isolated P1-T01 regression and optional repeatable three-way benchmark. */
 const assert = require('node:assert/strict');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -79,6 +80,8 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
   fs.mkdirSync(directory, { recursive: true });
   const sqlite = new SQLiteService({ getDatabasePath: () => path.join(directory, 'fixture.db') });
   await sqlite.initialize();
+  const workloadContext = scenario.workload ? new AsyncLocalStorage() : undefined;
+  let workloadCycle = 0;
   const trace = [];
   const remote = [];
   const sheets = new GoogleSheetsService({});
@@ -87,6 +90,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     async get(options) {
       trace.push(['sheets-get', options]);
       const key = options.range.includes('!D');
+      if (scenario.workload?.sheetRows !== undefined) return { data: { values: scenario.workload.sheetRows } };
       if (scenario.readFailure && key) throw privateError;
       if (scenario.remoteRows !== undefined) return { data: { values: Array.from({ length: scenario.remoteRows },
         (_, i) => i % 2 ? ['SYNTHETIC_CELL'] : ['SYNTHETIC_CELL', 'EXTRA_CELL']) } };
@@ -100,6 +104,13 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     },
   } } };
   const pages = scenario.pages || [first, second];
+  const fixturePage = index => {
+    const contents = pages[index];
+    if (!workloadContext || !contents) return contents;
+    const prefix = `_${workloadCycle}_${workloadContext.getStore()}_`;
+    return contents.replace(/TEST_ACCOUNT_/g, 'TEST_ACCOUNT' + prefix)
+      .replace(/Synthetic User/g, 'Synthetic User' + prefix);
+  };
   let legacyIndex = 0;
   const browserPage = fakePage();
   const http = {
@@ -114,7 +125,8 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       async text() {
         trace.push(['body', index]);
         if (scenario.bodyFailure) throw privateError;
-        return pages[index] + '<!-- PRIVATE_AUTHORIZATION PRIVATE_COOKIE -->';
+        if (scenario.workload?.latencyMs) await new Promise(resolve => setTimeout(resolve, scenario.workload.latencyMs));
+        return fixturePage(index) + '<!-- PRIVATE_AUTHORIZATION PRIVATE_COOKIE -->';
       },
     };
   }
@@ -134,13 +146,15 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       };
     }
   }
-  const profiles = scenario.emptyProfiles ? [] : scenario.multiple
+  const profiles = scenario.workload
+    ? Array.from({ length: scenario.workload.profiles }, (_, i) => ({ ...profile, id: 'fixture-' + i, name: 'fixture-' + i }))
+    : scenario.emptyProfiles ? [] : scenario.multiple
     ? [profile, { ...profile, id: 'PRIVATE_PROFILE_TWO', name: 'PRIVATE_SECOND' },
       { ...profile, id: 'PRIVATE_PROFILE_THREE', name: 'PRIVATE_THIRD' }] : [profile];
   const engine = new MonitoringEngine(session, { getEnabledProfiles: () => profiles },
     new TransactionValidator(), fingerprint, sqlite, sheets, { loadAppConfig: async () => settings, loadGoogleSheetsConfig: async () => null },
     undefined, performanceService, exportService, cycleService);
-  if (scenario.multiple || scenario.profileUnavailable || scenario.cycleWorkDelay) {
+  if (scenario.workload || scenario.multiple || scenario.profileUnavailable || scenario.cycleWorkDelay) {
     const processFilter = engine.processFilter.bind(engine);
     let releaseFirst;
     const thirdSettled = new Promise(resolve => { releaseFirst = resolve; });
@@ -151,10 +165,15 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         if (scenario.profileUnavailable) throw Object.assign(new Error('PRIVATE_PROFILE_FAILURE'), { isProfileUnavailable: true });
         if (scenario.multiple && scenario.mode !== 'LEGACY' && index === 0) await thirdSettled;
         if (scenario.cycleWorkDelay) await new Promise(resolve => setTimeout(resolve, scenario.cycleWorkDelay));
-        return await processFilter(filter, ...args);
+        if (scenario.workload?.interrupted && index === 1) await thirdSettled;
+        return await (workloadContext ? workloadContext.run(index, () => processFilter(filter, ...args))
+          : processFilter(filter, ...args));
       } finally {
         trace.push(['profile-end', index]);
-        if (index === 2) releaseFirst();
+        if (index === 2) {
+          if (scenario.workload?.interrupted) setImmediate(releaseFirst);
+          else releaseFirst();
+        }
       }
     };
   }
@@ -174,7 +193,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     if (selection.effectiveMode === 'LEGACY') {
       const page = {
         url: () => `${panel}?page=${legacyIndex + 1}`,
-        content: async () => { trace.push(['snapshot', legacyIndex]); return pages[legacyIndex]; },
+        content: async () => { trace.push(['snapshot', legacyIndex]); return fixturePage(legacyIndex); },
       };
       const scanner = new PageScanner(page);
       scanner.getActivePageFromDom = async () => legacyIndex + 1;
@@ -194,7 +213,8 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
           },
           onPage: request.onPage ? async page => {
             trace.push(['callback-start', page.pageNumber]);
-            if (scenario.callbackFailure) throw privateError;
+            if (scenario.callbackFailure || (scenario.workload?.interrupted && workloadContext.getStore() === 2
+              && page.pageNumber === 2)) throw privateError;
             await request.onPage(page);
             trace.push(['callback-end', page.pageNumber]);
             if (scenario.stopAfterCallback) engine.isRunning = false;
@@ -222,6 +242,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     engine.isRunning = true;
     const service = performanceService ?? exportService ?? cycleService;
     if (service) engine.performanceRun = service.id();
+    const services = [performanceService, exportService, cycleService].filter(Boolean);
+    const counts = () => services.map(service => service.sink.accounting);
+    const cpuStart = scenario.workload && process.cpuUsage();
+    const memoryStart = scenario.workload && process.memoryUsage();
     const start = performance.now();
     let failure;
     try {
@@ -244,7 +268,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         if (scenario.loop) {
           await engine.runMonitoringLoop();
           trace.push(['loop-state', engine.getState()]);
-        } else await engine.runMonitoringCycle();
+        } else {
+          const cycles = scenario.workload?.cycles ?? 1;
+          for (workloadCycle = 0; workloadCycle < cycles; workloadCycle++) await engine.runMonitoringCycle();
+        }
         if (scenario.retry) {
           await engine.recoverPendingExports();
           await engine.recoverPendingExports({ force: true });
@@ -257,13 +284,16 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       else failure = error.terminationReason || error.name;
     }
     const processingMs = performance.now() - start;
+    const during = counts();
+    const resource = cpuStart && { cpu: process.cpuUsage(cpuStart), memoryStart, memoryEnd: process.memoryUsage() };
     const flushStart = performance.now();
-    if (performanceService) await performanceService.sink.flush();
-    if (exportService) await exportService.sink.flush();
-    if (cycleService) await cycleService.sink.flush();
+    for (const { sink } of services) {
+      await sink.flush();
+      if (sink.accounting.queued) await sink.flush();
+    }
     const flushMs = performance.now() - flushStart;
     return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(), failure },
-      processingMs, flushMs };
+      processingMs, flushMs, during, after: counts(), resource };
   } finally {
     sqlite.close();
   }
@@ -604,6 +634,13 @@ if (require.main === module) (async () => {
       await parity(temporary, baseline);
       await require('./support/p1-t02/export-tests').parity(temporary, baseline);
       await require('./support/p1-t03/cycle-tests').parity(temporary, baseline);
+      if (process.argv.includes('--integration')) {
+        const { buildCheckpoint, integrated } = require('./support/p1-t04/validation');
+        const approved = buildCheckpoint(process.env.P1_T03_CHECKOUT, temporary);
+        const incremental = path.join(temporary, 'incremental');
+        await require('./support/p1-t03/cycle-tests').parity(incremental, approved, 'verified P1-T03');
+        await integrated(temporary, baseline, approved);
+      }
       console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {

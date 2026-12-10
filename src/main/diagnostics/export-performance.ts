@@ -73,6 +73,11 @@ export class ExportMeasurement {
   }
 
   publish(result?: PendingRecoveryResult): void {
+    const record = this.sink.attempt(() => this.record(result));
+    if (record) this.sink.submit(record);
+  }
+
+  private record(result?: PendingRecoveryResult): { serialize(): string } {
     const ended = performance.now();
     const ms = (value?: number) => value === undefined ? null : Number(value.toFixed(3));
     const reads = this.counts.key + this.counts.insertion;
@@ -96,7 +101,7 @@ export class ExportMeasurement {
       this.attemptedCells, this.selected, result?.alreadyRemote ?? null, result?.reconciled ?? null, this.attemptedRows, result?.appended ?? null,
       outcome,
     ];
-    this.sink.submit({ serialize: () => values.map(csvCell).join(',') + '\n' });
+    return { serialize: () => values.map(csvCell).join(',') + '\n' };
   }
 }
 

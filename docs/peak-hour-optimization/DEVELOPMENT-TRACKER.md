@@ -6,7 +6,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
-| 1 | ACTIVE — P1-T03 R1 SUBMITTED FOR REVIEW |
+| 1 | ACTIVE — P1-T04 R1 REVIEW HANDOFF |
 | 2A | NOT STARTED |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
@@ -22,12 +22,18 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | P1-T01 R3 | Owner-approved for development, with PASS correction verdict. The three R2 exceptions are approved. Remaining AC-04 is deferred to mandatory P1-T04 validation. |
 | P1-T02 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner subsequently approved the checkpoint and its three exceptions for development. Remaining AC-10 is deferred to mandatory P1-T04 validation. |
-| P1-T03 R1 | Active. Implementation submitted for independent technical review. Implementation owner approval is pending. |
-| P1-02 and P1-09 | OPEN — comprehensive overhead and sustained integrated multi-profile validation at P1-T04. |
-| P1-11 and P1-13 | OPEN — returned-cell counting cost and comprehensive observation-loss accounting at P1-T04. |
+| P1-T03 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner approved the checkpoint and its monitoring-engine exception for development. AC-11 and AC-13 were deferred to P1-T04. |
+| P1-T04 R1 | Owner authorized integration, diagnostics hardening and validation. Implementation owner approval and Phase 1 final approval are pending. |
+| P1-02 | OPEN — 5% budget exceeded. Core FAST PER_PAGE all-ON vs OFF median overhead was +13.27%. |
+| P1-09 | MET in isolated multi-profile, multi-page and sustained fixtures. |
+| P1-11 | Measured in P1-T04. The OFF path performed zero additional row-length reads. |
+| P1-13/P1-19 | PARTIALLY MET. Creation and nested ID loss accounting corrected, with integrated fault coverage gaps retained. |
+| P1-16 | MET in the integrated fatal abort. Interrupted and unassigned profiles retain distinct semantics. |
+| P1-17 | Corrected and exercised with deterministic fault tests. Unresolved repeated disable faults quarantine the histogram. |
+| P1-18 | Owner-accepted process-wide attribution limitation retained and validated with overlapping observation windows. |
 | P1-14 | Accepted documented limitation. Exceptional export-count availability depends on an existing observable business result. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | P1-T04, Phase 2A and all subsequent tasks are unauthorized. Merge, release and deployment are unauthorized. |
+| Future work | Phase 2A and all subsequent tasks, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -126,3 +132,9 @@ Cycle and main-process observations only. See the [cycle and system report](P1-T
 ### Additional mandatory P1-T04 validation
 
 In addition to the mandatory obligations recorded above, exercise all-OFF versus frozen and all-ON versus all-OFF, plus independently relevant stream combinations. Use sustained representative workloads with normal asynchronous flushes, existing FAST/LEGACY limits, global synchronization and PER_PAGE/BATCHED behavior. Include exact business parity and cross-stream correlation, returned-cell counting cost, queue pressure, known drops, uncertain writes, suppressed observations, and observation-creation failures across streams. Collect CPU, RSS, heap, and event-loop observations and report absolute/relative latency with repeated samples and dispersion. Keep reproducible formal provenance commands. The proposed 5% budget remains in effect. The P1-T03 short correctness demonstration does not satisfy sustained integration or overhead validation.
+
+## P1-T04 R1
+
+Independent technical review, implementation owner approval and Phase 1 final approval remain pending. The [implementation report](P1-T04-R1-INTEGRATION-HARDENING-VALIDATION.md) and [assessment](evidence/P1-T04-R1/ASSESSMENT.md) record the over-budget result and remaining accounting and resource coverage gaps.
+
+The prior Project Owner verification of zero repository webhooks and the confirmed Emergent.sh uninstall remain applicable for this review handoff. Accessible API checks recorded zero workflows, environments and deployments. The webhook and repository Actions policy endpoints returned HTTP 403. See the [publication preflight](evidence/P1-T04-R1/PUBLICATION-PREFLIGHT.md).

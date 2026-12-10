@@ -1,0 +1,135 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index f01cee7..5b88c62 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -251,7 +251,14 @@ export class MonitoringEngine {
+     this.panelUrl = panelUrl;
+     this.isRunning = true;
+     const diagnostics = this.pagePerformance ?? this.exportPerformance ?? this.cyclePerformance;
+-    if (diagnostics) this.performanceRun = observe(() => diagnostics.id());
++    if (diagnostics) {
++      this.performanceRun = observe(() => diagnostics.id());
++      if (!this.performanceRun) {
++        this.pagePerformance?.sink.suppress();
++        this.exportPerformance?.sink.suppress();
++        this.cyclePerformance?.sink.suppress();
++      }
++    }
+     this.pauseReason = null;
+     this.failurePolicy.reset();
+ 
+@@ -360,9 +367,11 @@ export class MonitoringEngine {
+         if (this.isRunning) {
+           this.setState('SLEEPING');
+           const interval = this.config?.monitoring.pollingInterval || 2;
+-          const poll = measurement && observe(() => ({ start: performance.now(), time: new Date().toISOString() }));
++          const poll = measurement && this.cyclePerformance?.sink.attempt(() => ({
++            start: performance.now(), time: new Date().toISOString(),
++          }));
+           try { await this.sleep(interval * 1000); }
+-          finally { if (poll) observe(() => measurement.poll(poll.start, poll.time, interval * 1000, 'INTERVAL')); }
++          finally { if (poll) this.cyclePerformance?.sink.attempt(() => measurement.poll(poll.start, poll.time, interval * 1000, 'INTERVAL')); }
+         }
+       } catch (error) {
+         const context = error as { requestedMode?: SourceMode; effectiveMode?: SourceMode; filterName?: string; rowsHandedOff?: number };
+@@ -389,9 +398,11 @@ export class MonitoringEngine {
+           this.safeError(error),
+         );
+         if (this.isRunning) {
+-          const poll = measurement && observe(() => ({ start: performance.now(), time: new Date().toISOString() }));
++          const poll = measurement && this.cyclePerformance?.sink.attempt(() => ({
++            start: performance.now(), time: new Date().toISOString(),
++          }));
+           try { await this.sleep(decision.retryInMs!); }
+-          finally { if (poll) observe(() => measurement.poll(poll.start, poll.time, decision.retryInMs!, 'BACKOFF')); }
++          finally { if (poll) this.cyclePerformance?.sink.attempt(() => measurement.poll(poll.start, poll.time, decision.retryInMs!, 'BACKOFF')); }
+         }
+       }
+     }
+@@ -440,9 +451,7 @@ export class MonitoringEngine {
+     const service = this.cyclePerformance;
+     if (!service) return undefined;
+     const ids = this.pagePerformance ?? this.exportPerformance ?? service;
+-    const observation = observe(() => service.begin({ run: this.performanceRun, cycle: ids.id() }));
+-    if (!observation) observe(() => service.sink.suppress());
+-    return observation;
++    return service.sink.attempt(() => service.begin({ run: this.performanceRun, cycle: ids.id() }));
+   }
+ 
+   private async runMonitoringCycle(measurement: CycleMeasurement | null | undefined = this.beginCycleObservation()): Promise<void> {
+@@ -491,6 +500,10 @@ export class MonitoringEngine {
+       const correlationSource = diagnostics ?? this.exportPerformance;
+       const run = measurement ? measurement.run : this.performanceRun;
+       const cycle = measurement?.id ?? (correlationSource && run ? observe(() => correlationSource.id()) : undefined);
++      if (run && !cycle) {
++        this.pagePerformance?.sink.suppress();
++        this.exportPerformance?.sink.suppress();
++      }
+       const cycleCorrelation = this.exportPerformance ? { run, cycle } : undefined;
+       const recoveryStarted = cycleClock(measurement);
+       try {
+@@ -540,7 +553,7 @@ export class MonitoringEngine {
+       let groupAbortRequested = false;
+       let fatalError: any = null;
+       const runWorker = async (): Promise<void> => {
+-        const worker = measurement && observe(() => measurement.worker());
++        const worker = measurement && this.cyclePerformance?.sink.attempt(() => measurement.worker());
+         try {
+           while (this.isRunning && !groupAbortRequested) {
+             const index = nextFilterIndex++;
+@@ -550,11 +563,11 @@ export class MonitoringEngine {
+             let profileOutcome: 'COMPLETE' | 'UNAVAILABLE' | 'ERROR' = 'ERROR';
+             try {
+               const profile = diagnostics && run && cycle
+-                ? observe(() => diagnostics.profile(run, cycle, batched === true)) : undefined;
++                ? diagnostics.sink.attempt(() => diagnostics.profile(run, cycle, batched === true)) : undefined;
+               const correlation = this.exportPerformance && cycleCorrelation
+-                ? profile?.correlation ?? { ...cycleCorrelation, profile: observe(() => this.exportPerformance!.id()) }
++                ? profile?.correlation ?? { ...cycleCorrelation, profile: this.exportPerformance!.sink.attempt(() => this.exportPerformance!.id()) }
+                 : undefined;
+-              if (measurement && worker) observe(() => {
++              if (measurement && worker) this.cyclePerformance?.sink.attempt(() => {
+                 profileMeasurement = measurement.startProfile(worker, index,
+                   profile?.correlation.profile ?? correlation?.profile ?? this.cyclePerformance!.id());
+               });
+@@ -582,11 +595,11 @@ export class MonitoringEngine {
+               }
+               getLogger().error(`Filter error: ${profileTag(filter.name)}`, this.safeError(error));
+             } finally {
+-              if (measurement) observe(() => measurement.finishProfile(worker ?? undefined, profileMeasurement, profileOutcome));
++              if (measurement) this.cyclePerformance?.sink.attempt(() => measurement.finishProfile(worker ?? undefined, profileMeasurement, profileOutcome));
+             }
+           }
+         } finally {
+-          if (measurement) observe(() => measurement.finishWorker(worker ?? undefined));
++          if (measurement) this.cyclePerformance?.sink.attempt(() => measurement.finishWorker(worker ?? undefined));
+         }
+       };
+       const schedulers: Promise<void>[] = [];
+@@ -679,7 +692,7 @@ export class MonitoringEngine {
+       if (measurement) outcome = observe(() => cycleFailure(error)) ?? 'ERROR';
+       throw error;
+     } finally {
+-      if (measurement) observe(() => measurement.finish(outcome, observedCounters,
++      if (measurement) this.cyclePerformance?.sink.attempt(() => measurement.finish(outcome, observedCounters,
+         this.pagePerformance?.sink.accounting, this.exportPerformance?.sink.accounting));
+     }
+   }
+@@ -736,7 +749,7 @@ export class MonitoringEngine {
+         bufferedThisFilter += accepted;
+         if (accepted > 0) {
+           const trigger = correlation && (diagnostics?.current?.correlation ??
+-            { ...correlation, page: observe(() => this.exportPerformance!.id()) });
++            { ...correlation, page: this.exportPerformance!.sink.attempt(() => this.exportPerformance!.id()) });
+           await this.drainDurablePending('per_page', trigger);
+         }
+       } : undefined,
+@@ -926,7 +939,7 @@ export class MonitoringEngine {
+   async recoverPendingExports(options: ExportDrainOptions = {}, trigger: ExportTrigger = 'manual',
+     correlation?: ExportCorrelation): Promise<PendingRecoveryResult> {
+     const diagnostics = this.exportPerformance;
+-    const metric = diagnostics && observe(() => diagnostics.enqueue(trigger, correlation ?? { run: this.performanceRun }));
++    const metric = diagnostics?.sink.attempt(() => diagnostics.enqueue(trigger, correlation ?? { run: this.performanceRun }));
+     const result = await this.exportWriterQueue.enqueue({
+       force: options.force,
+       batchSize: options.batchSize ?? this.config?.monitoring.batchSize ?? 1000,

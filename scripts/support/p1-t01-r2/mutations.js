@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { verifyCycleCandidate } = require('../p1-t03/integrity');
+const { verifyIntegrationCandidate } = require('../p1-t04/integrity');
 const { frozen, reviewed, fast, ingest, hash, historical, verifyCandidate } = require('./integrity');
 
 module.exports = function runMutations(root, temporaryDirectory) {
@@ -15,7 +15,7 @@ module.exports = function runMutations(root, temporaryDirectory) {
   };
   const engineHash = '7c0c61f9c33062a9c4e30e373d34ef09318add6f910adbb467792a458c63e1d7';
   const verify = (directory, file, reference, source, originalHash) => file === engine
-    ? verifyCycleCandidate(directory, file, reference, source, originalHash ?? engineHash)
+    ? verifyIntegrationCandidate(directory, file, reference, source, originalHash ?? engineHash)
     : verifyCandidate(directory, file, reference, source, originalHash);
   const reject = (label, file, reference, source) => {
     assert.throws(() => verify(root, file, reference, source), /Unexpected protected source/);

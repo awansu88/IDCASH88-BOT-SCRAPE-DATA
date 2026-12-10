@@ -1,0 +1,69 @@
+
+> live-deposit-monitor@1.0.0 validate:page-performance
+> npm run build:main && cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/verify-page-performance.js --require-frozen --integration
+
+
+> live-deposit-monitor@1.0.0 build:main
+> tsc -p tsconfig.main.json
+
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+Verified frozen commit: 19c31146655e15b4597d4c66dde920e95f14631a
+Verified frozen tree: 58b355a026fccead350b50e462471c02aeff599a
+Frozen build provenance: fresh compile of the verified Git archive using the matching dependency lockfile
+Validation mode: FORMAL THREE-WAY
+PASS parity: fast-per-page (frozen / OFF / ON)
+PASS parity: fast-batched-nonmonotonic (frozen / OFF / ON)
+PASS parity: legacy-per-page (frozen / OFF / ON)
+PASS parity: legacy-batched-unsafe (frozen / OFF / ON)
+PASS parity: auto-session (frozen / OFF / ON)
+PASS parity: fast-duplicates (frozen / OFF / ON)
+PASS parity: initial-sync-duplicates (frozen / OFF / ON)
+PASS parity: request-failure (frozen / OFF / ON)
+PASS parity: body-failure (frozen / OFF / ON)
+PASS parity: sqlite-failure (frozen / OFF / ON)
+PASS parity: callback-failure (frozen / OFF / ON)
+PASS parity: cooperative-stop (frozen / OFF / ON)
+PASS parity: trusted-empty (frozen / OFF / ON)
+PASS export activation: fast-per-page (four combinations, verified frozen)
+PASS export activation: batched (four combinations, verified frozen)
+PASS export activation: batch-threshold (four combinations, verified frozen)
+PASS export activation: startup-recovery (four combinations, verified frozen)
+PASS export activation: remote-match (four combinations, verified frozen)
+PASS export activation: read-failure (four combinations, verified frozen)
+PASS export activation: write-failure (four combinations, verified frozen)
+PASS export activation: ambiguous-write (four combinations, verified frozen)
+PASS export activation: finalization-failure (four combinations, verified frozen)
+PASS export activation: pending-business-exception (four combinations, verified frozen)
+PASS cycle activation: fast (eight combinations, verified frozen)
+PASS cycle activation: auto-two-worker-reuse (eight combinations, verified frozen)
+PASS cycle activation: legacy-single (eight combinations, verified frozen)
+PASS cycle activation: empty (eight combinations, verified frozen)
+PASS cycle activation: unavailable (eight combinations, verified frozen)
+PASS cycle activation: session-pause (eight combinations, verified frozen)
+PASS cycle activation: retry-backoff (eight combinations, verified frozen)
+PASS cycle activation: cooperative-stop (eight combinations, verified frozen)
+Verified incremental checkpoint commit 86e26d47d1ee130384129b423b523b7b8bf34e77 tree df556ec4ed2d897c01eed2acac61752bd8385edd
+PASS cycle activation: fast (eight combinations, verified P1-T03)
+PASS cycle activation: auto-two-worker-reuse (eight combinations, verified P1-T03)
+PASS cycle activation: legacy-single (eight combinations, verified P1-T03)
+PASS cycle activation: empty (eight combinations, verified P1-T03)
+PASS cycle activation: unavailable (eight combinations, verified P1-T03)
+PASS cycle activation: session-pause (eight combinations, verified P1-T03)
+PASS cycle activation: retry-backoff (eight combinations, verified P1-T03)
+PASS cycle activation: cooperative-stop (eight combinations, verified P1-T03)
+PASS integrated parity and attribution fast-per-page (eight states, frozen, checkpoint)
+PASS integrated parity and attribution auto-batched (eight states, frozen, checkpoint)
+PASS integrated parity and attribution legacy-batched (eight states, frozen, checkpoint)
+PASS integrated parity and attribution interrupted (eight states, frozen, checkpoint)
+Formal three-way validation: SATISFIED
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+Exit code 0 | Wall seconds 16

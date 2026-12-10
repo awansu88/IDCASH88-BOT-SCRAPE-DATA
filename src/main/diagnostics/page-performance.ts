@@ -120,15 +120,22 @@ export class PerformanceCsvSink {
     this.warnLoss();
   }
 
-  /** Count page observations skipped before a record was created. */
+  /** Count failed observation attempts before a complete record was created. */
   suppress(): void {
     this.suppressedCount = Math.min(Number.MAX_SAFE_INTEGER, this.suppressedCount + 1);
     this.warnLoss();
   }
 
+  attempt<T>(operation: () => T): T | undefined {
+    try { return operation(); } catch {
+      this.suppress();
+      return undefined;
+    }
+  }
+
   private warnLoss(): void {
-    const now = performance.now();
-    if (now >= this.nextWarning) {
+    const now = observe(() => performance.now());
+    if (now !== undefined && now >= this.nextWarning) {
       this.nextWarning = now + 60_000;
       observe(() => this.warn(this.warning));
     }
