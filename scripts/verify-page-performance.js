@@ -244,6 +244,12 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     if (service) engine.performanceRun = service.id();
     const services = [performanceService, exportService, cycleService].filter(Boolean);
     const counts = () => services.map(service => service.sink.accounting);
+    scenario.configureDiagnostics?.(engine);
+    const snapshots = [];
+    const sampleResources = scenario.workload?.sampleIntervalMs;
+    const sampler = sampleResources && setInterval(() => {
+      snapshots.push({ cycle: workloadCycle, memory: process.memoryUsage(), sinks: counts() });
+    }, sampleResources);
     const cpuStart = scenario.workload && process.cpuUsage();
     const memoryStart = scenario.workload && process.memoryUsage();
     const start = performance.now();
@@ -282,7 +288,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       if (scenario.traceSqlite && error instanceof TypeError) throw error;
       if (error === privateError) failure = 'same-business-error';
       else failure = error.terminationReason || error.name;
-    }
+    } finally { if (sampler) clearInterval(sampler); }
     const processingMs = performance.now() - start;
     const during = counts();
     const resource = cpuStart && { cpu: process.cpuUsage(cpuStart), memoryStart, memoryEnd: process.memoryUsage() };
@@ -293,7 +299,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     }
     const flushMs = performance.now() - flushStart;
     return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(), failure },
-      processingMs, flushMs, during, after: counts(), resource };
+      processingMs, flushMs, during, after: counts(), resource, snapshots };
   } finally {
     sqlite.close();
   }
@@ -640,6 +646,10 @@ if (require.main === module) (async () => {
         const incremental = path.join(temporary, 'incremental');
         await require('./support/p1-t03/cycle-tests').parity(incremental, approved, 'verified P1-T03');
         await integrated(temporary, baseline, approved);
+        if (process.argv.includes('--r2')) {
+          const review = buildCheckpoint(process.env.P1_T04_R1_CHECKOUT, temporary, 'T04-R1');
+          await integrated(path.join(temporary, 'r1-comparison'), baseline, review);
+        }
       }
       console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);

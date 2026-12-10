@@ -1,0 +1,76 @@
+Sanitized npm test evidence. Full suite statuses and selected diagnostics assertions.
+test:release-readiness: PASS (exit 0)
+test:read-only: PASS (exit 0)
+test:historical: PASS (exit 0)
+test:phase0: PASS (exit 0)
+test:phase0:sqlite: PASS (exit 0)
+test:phase1:recovery: PASS (exit 0)
+test:phase1:sqlite: PASS (exit 0)
+test:phase2:source: PASS (exit 0)
+test:phase3:filter-resolution: PASS (exit 0)
+test:adaptive-deposit:sqlite: PASS (exit 0)
+PASS mutation: parser date validation (unchanged Phase 5 / 13H hash)
+PASS mutation: pagination termination
+PASS mutation: fingerprint and SQLite deduplication
+PASS mutation: awaited page callback
+PASS mutation: PER_PAGE trigger
+PASS mutation: HTTP failure classification
+PASS mutation: raw request URL in log
+PASS mutation: unrelated statement carrying a diagnostics name
+PASS mutation: modified instrumentation hunk
+PASS mutation: missing instrumentation hunk
+test:page-performance: PASS (exit 0)
+PASS export integrity: 5 mutations rejected (payload, marker, await, API failure category, trigger)
+test:export-performance: PASS (exit 0)
+PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected
+PASS histogram fault: construction
+PASS histogram fault: reset
+PASS histogram fault: enable-before
+PASS histogram fault: enable-after
+PASS histogram fault: read
+PASS histogram fault: percentile
+PASS histogram fault: disable-once
+PASS histogram fault: disable-always
+PASS histogram overlap, close, repeated close, late completion and OFF activation
+PASS combined pressure: 768 queued records, independent discard and quiescent conservation
+PASS original business failure survives concurrent histogram cleanup failure
+PASS R2 identity: run
+PASS R2 identity: cycle
+PASS R2 identity: page-profile
+PASS R2 identity: page
+PASS R2 identity: export
+PASS R2 identity: worker
+PASS R2 identity: cycle-record
+PASS R2 identity: fallback-profile
+PASS R2 identity: fallback-page
+PASS R2 identity: poll observation
+PASS R2 BATCHED association prefix and exactly-once drop after flush scheduling failure
+PASS R2 pressure: 768 queued and 768 in-flight, independent discard, partial append and late completion
+PASS integrated parity and attribution fast-per-page (eight states)
+PASS integrated parity and attribution auto-batched (eight states)
+PASS integrated parity and attribution legacy-batched (eight states)
+PASS integrated parity and attribution interrupted (eight states)
+test:cycle-performance: PASS (exit 0)
+test:logging-redaction: PASS (exit 0)
+test:adaptive-deposit: PASS (exit 0)
+test:deposit-dom: PASS (exit 0)
+test:phase4:html-parser: PASS (exit 0)
+test:phase5:parser-parity: PASS (exit 0)
+test:phase6:fast-http: PASS (exit 0)
+test:phase7:ingest: PASS (exit 0)
+test:phase7:sqlite: PASS (exit 0)
+test:phase8:export-writer: PASS (exit 0)
+test:phase9:fast-concurrency: PASS (exit 0)
+test:phase10:source-mode: PASS (exit 0)
+test:phase11:performance: PASS (exit 0)
+test:phase12:hardening: PASS (exit 0)
+test:hotfix13a:legacy-payment: PASS (exit 0)
+test:hotfix13b:fast-get-projection: PASS (exit 0)
+test:hotfix13c:export-per-page: PASS (exit 0)
+test:hotfix13d:live-post-pagination: PASS (exit 0)
+test:hotfix13e:navigation-header-parity: PASS (exit 0)
+test:hotfix13f:nested-account-number: PASS (exit 0)
+test:hotfix13g:runtime-session-pause: PASS (exit 0)
+test:hotfix13h:paused-renderer-state: PASS (exit 0)
+
+Exit code 0

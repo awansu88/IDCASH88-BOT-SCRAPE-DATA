@@ -4,18 +4,26 @@ const os = require('node:os');
 const path = require('node:path');
 const { performance, monitorEventLoopDelay } = require('node:perf_hooks');
 const { buildFrozen } = require('./support/p1-t01-r3/frozen-baseline');
-const { files, services } = require('./support/p1-t04/validation');
+const { files, services, buildCheckpoint } = require('./support/p1-t04/validation');
 const { current, csv, exercise } = require('./verify-page-performance');
 
 const root = path.resolve(__dirname, '..');
 const exportModule = require(path.join(current, 'diagnostics/export-performance'));
+const matched = Boolean(process.env.P1_T04_R1_CHECKOUT);
 const states = ['FROZEN', 'OFF', 'PAGE', 'EXPORT', 'PAGE_EXPORT', 'CYCLE', 'PAGE_CYCLE', 'EXPORT_CYCLE', 'ALL'];
 const flags = Object.fromEntries(states.slice(1).map((name, bits) => [name, bits]));
-const warmups = 3;
-const repetitions = 11;
+const extended = process.env.P1_T04_EXTENDED === '1';
+const warmups = extended ? 0 : 3;
+const repetitions = extended ? 1 : 11;
 const basic = { profiles: 1 };
 const core = { profiles: 4 };
-const workloads = [
+const workloads = extended ? [
+  ['extended-per-page', 'FAST', 'PER_PAGE',
+    { ...core, cycles: 84, latencyMs: 90, sampleIntervalMs: 1000, sheetRows: Array.from({ length: 1000 }, () => ['TEST_REMOTE_CELL']) },
+    ['FROZEN', 'OFF', 'ALL']],
+  ['extended-batched', 'FAST', 'BATCHED', { ...core, cycles: 24, latencyMs: 90, sampleIntervalMs: 1000 },
+    ['FROZEN', 'OFF', 'ALL']],
+] : [
   ['local', 'FAST', 'PER_PAGE', basic, states.slice(0, 2).concat('ALL')],
   ['fast-per-page', 'FAST', 'PER_PAGE', core, states],
   ['fast-batched', 'FAST', 'BATCHED', core, ['FROZEN', 'OFF', 'ALL']],
@@ -38,20 +46,26 @@ function describe(values) {
     mad: median(values.map(value => Math.abs(value - mid))) };
 }
 
-async function benchmark(temporary, frozen, destination) {
-  for (const [name, mode, strategy, workload, selections] of workloads) {
+const compareStates = selections => matched && !extended ? [...selections, 'R1_OFF', 'R1_ALL',
+  ...(selections.includes('EXPORT') && !selections.includes('PAGE') ? ['R1_EXPORT'] : [])] : selections;
+
+async function benchmark(temporary, frozen, destination, r1) {
+  for (const [name, mode, strategy, workload, originalSelections] of workloads) {
+    const selections = compareStates(originalSelections);
     const scenario = { mode, strategy, workload, traceSqlite: true };
     let reference;
     for (let round = -warmups; round < repetitions; round++) {
       for (let offset = 0; offset < selections.length; offset++) {
         const state = selections[(round + warmups + offset) % selections.length];
         const directory = path.join(temporary, name + '-' + round + '-' + state);
-        const diagnostics = services(flags[state] ?? 0, directory);
+        const prior = state.startsWith('R1_');
+        const build = prior ? r1 : state === 'FROZEN' ? frozen : current;
+        const diagnostics = services(flags[prior ? state.slice(3) : state] ?? 0, directory, undefined, build);
         const probe = monitorEventLoopDelay({ resolution: 10 });
         const utilization = performance.eventLoopUtilization();
         probe.enable();
         const begin = performance.now();
-        const result = await exercise(directory, state === 'FROZEN' ? frozen : current, scenario, ...diagnostics);
+        const result = await exercise(directory, build, scenario, ...diagnostics);
         const workloadMs = performance.now() - begin;
         probe.disable();
         const eventLoop = {
@@ -76,7 +90,7 @@ async function benchmark(temporary, frozen, destination) {
           assert(counter.persisted > 0);
           assert.equal(counter.dropped + counter.uncertain + counter.suppressed + counter.queued + counter.inFlight, 0);
         }
-        if (name === 'sustained' && state === 'ALL') assert(during.every(counter => counter.persisted > 0));
+        if ((name === 'sustained' || extended) && (state === 'ALL' || state === 'R1_ALL')) assert(during.every(counter => counter.persisted > 0));
         const cycleRows = csv(directory, files[2]);
         const active = cycleRows.filter(row => row.record_type === 'CYCLE');
         const workers = cycleRows.filter(row => row.record_type === 'WORKER');
@@ -92,7 +106,7 @@ async function benchmark(temporary, frozen, destination) {
           sheetReads: countEvents('sheets-get'), sheetWrites: countEvents('sheets-update'), sqlCallsTraced: countEvents('sqlite'),
           writeCells: business.trace.filter(event => event[0] === 'sheets-update')
             .reduce((total, [, request]) => total + request.requestBody.values.length * 4, 0),
-          eventLoop, resource, diagnostics: diagnostics.flatMap((service, index) => service ? [
+          eventLoop, resource, snapshots: result.snapshots, diagnostics: diagnostics.flatMap((service, index) => service ? [
             { file: files[index], bytes: fs.statSync(path.join(directory, files[index])).size,
               atProcessingEnd: during.shift(), afterFlush: after.shift() },
           ] : []),
@@ -154,11 +168,13 @@ async function main() {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'idcash88-bench-t04-'));
   try {
     const frozen = buildFrozen(process.env.P1_FROZEN_CHECKOUT, temporary, root);
-    await benchmark(temporary, frozen, raw);
-    await returnedCells(temporary, cell);
+    const prior = matched ? buildCheckpoint(process.env.P1_T04_R1_CHECKOUT, temporary, 'T04-R1') : undefined;
+    await benchmark(temporary, frozen, raw, prior);
+    if (!extended) await returnedCells(temporary, cell);
     const samples = fs.readFileSync(raw, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => !row.warmup);
     const groups = {};
-    for (const [name, , , , selections] of workloads) {
+    for (const [name, , , , originalSelections] of workloads) {
+      const selections = compareStates(originalSelections);
       const rows = state => samples.filter(sample => sample.workload === name && sample.state === state);
       const summaries = Object.fromEntries(selections.map(state => [state, Object.fromEntries(
         ['processingMs', 'finalFlushMs', 'processingPlusFinalFlushMs', 'workloadMs'].map(metric =>
@@ -173,6 +189,8 @@ async function main() {
       };
       groups[name] = { summaries, disabled: compare('OFF', 'FROZEN'), enabled: compare('ALL', 'OFF'),
         combined: compare('ALL', 'FROZEN'),
+        ...(matched && !extended ? { r1Enabled: compare('R1_ALL', 'R1_OFF'), r2VersusR1On: compare('ALL', 'R1_ALL'),
+          r2VersusR1Off: compare('OFF', 'R1_OFF') } : {}),
         activationVsOff: Object.fromEntries(selections.slice(2).map(state => [state, compare(state, 'OFF')])) };
     }
     fs.writeFileSync(path.join(output, 'benchmark-summary.json'),

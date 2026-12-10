@@ -99,7 +99,8 @@ export function observe<T>(operation: () => T): T | undefined {
 
 /** Independent streams share the same bounded asynchronous writer and accounting. */
 export class PerformanceCsvSink {
-  private queue: string[] = [];
+  private queue: Array<{ line: string; lineBytes: number }> = [];
+  private readonly headerBytes: number;
   private timer?: NodeJS.Timeout;
   private writing?: Promise<void>;
   private stopped = false;
@@ -112,7 +113,9 @@ export class PerformanceCsvSink {
   private nextWarning = 0;
 
   constructor(private readonly directory: string, private readonly warn: (message: string) => void,
-    private readonly filename: string, private readonly header: string, private readonly warning: string) {}
+    private readonly filename: string, private readonly header: string, private readonly warning: string) {
+    this.headerBytes = Buffer.byteLength(header);
+  }
 
   drop(count = 1): void {
     if (!Number.isSafeInteger(count) || count <= 0) return;
@@ -166,14 +169,23 @@ export class PerformanceCsvSink {
     }
     try {
       const line = page.serialize();
-      if (Buffer.byteLength(line) > maxFileBytes - Buffer.byteLength(this.header)) {
+      const lineBytes = Buffer.byteLength(line);
+      if (lineBytes > maxFileBytes - this.headerBytes) {
         this.drop();
         return;
       }
-      this.queue.push(line);
-      if (!this.timer && !this.writing) this.armFlush();
+      this.queue.push({ line, lineBytes });
     } catch {
       this.drop();
+      return;
+    }
+    if (!this.timer && !this.writing) this.scheduleFlush();
+  }
+
+  private scheduleFlush(): void {
+    try { this.armFlush(); } catch {
+      // The sink already owns queued records. Discard them once if scheduling fails.
+      this.discard();
     }
   }
 
@@ -200,7 +212,7 @@ export class PerformanceCsvSink {
       this.drop(this.inFlight);
       this.inFlight = 0;
       this.writing = undefined;
-      if (!this.stopped && this.queue.length && !this.timer) this.armFlush();
+      if (!this.stopped && this.queue.length && !this.timer) this.scheduleFlush();
     });
     return this.writing;
   }
@@ -246,7 +258,7 @@ export class PerformanceCsvSink {
     }
   }
 
-  private async write(lines: string[]): Promise<void> {
+  private async write(lines: typeof this.queue): Promise<void> {
     await fs.mkdir(this.directory, { recursive: true });
     if (this.bytes === undefined) {
       try {
@@ -254,7 +266,7 @@ export class PerformanceCsvSink {
         try {
           this.bytes = (await file.stat()).size;
           if (this.bytes) {
-            const first = Buffer.alloc(Buffer.byteLength(this.header));
+            const first = Buffer.alloc(this.headerBytes);
             const last = Buffer.alloc(1);
             await file.read(first, 0, first.length, 0);
             await file.read(last, 0, 1, this.bytes - 1);
@@ -269,10 +281,9 @@ export class PerformanceCsvSink {
     let batch = '';
     let batchBytes = 0;
     let batchCount = 0;
-    for (const line of lines) {
+    for (const { line, lineBytes } of lines) {
       if (this.stopped) return;
-      const lineBytes = Buffer.byteLength(line);
-      const prefixBytes = this.bytes === 0 && !batch ? Buffer.byteLength(this.header) : 0;
+      const prefixBytes = this.bytes === 0 && !batch ? this.headerBytes : 0;
       if (this.bytes + batchBytes + prefixBytes + lineBytes > maxFileBytes) {
         if (batchCount) await this.append(batch, batchCount);
         if (this.stopped) return;
@@ -284,7 +295,7 @@ export class PerformanceCsvSink {
       }
       if (this.bytes === 0 && !batch) {
         batch = this.header;
-        batchBytes = Buffer.byteLength(this.header);
+        batchBytes = this.headerBytes;
       }
       batch += line;
       batchBytes += lineBytes;
@@ -381,13 +392,23 @@ export class ProfilePerformance {
       this.service.sink.drop();
       return;
     }
-    if (this.batched) this.batchedPages.push({ page, rows: this.currentRows });
-    else this.service.sink.submit(page);
+    if (!this.batched) {
+      this.service.sink.submit(page);
+      return;
+    }
+    try {
+      this.batchedPages.push({ page, rows: this.currentRows });
+    } catch {
+      this.batchedUnavailable = true;
+      this.service.sink.drop();
+    }
   }
 
   publish(): void {
     for (const { page } of this.batchedPages) this.service.sink.submit(page);
     this.batchedPages.length = 0;
+    this.ingestPage = 0;
+    this.ingestOffset = 0;
   }
 }
 

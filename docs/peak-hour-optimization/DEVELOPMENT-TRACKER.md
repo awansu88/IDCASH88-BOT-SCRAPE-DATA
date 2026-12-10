@@ -6,7 +6,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | --- | --- |
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
-| 1 | ACTIVE — P1-T04 R1 REVIEW HANDOFF |
+| 1 | ACTIVE — P1-T04 R2 |
 | 2A | NOT STARTED |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
@@ -23,15 +23,19 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-T01 R3 | Owner-approved for development, with PASS correction verdict. The three R2 exceptions are approved. Remaining AC-04 is deferred to mandatory P1-T04 validation. |
 | P1-T02 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner subsequently approved the checkpoint and its three exceptions for development. Remaining AC-10 is deferred to mandatory P1-T04 validation. |
 | P1-T03 R1 | Historical technical verdict remains CONDITIONAL PASS. The owner approved the checkpoint and its monitoring-engine exception for development. AC-11 and AC-13 were deferred to P1-T04. |
-| P1-T04 R1 | Owner authorized integration, diagnostics hardening and validation. Implementation owner approval and Phase 1 final approval are pending. |
-| P1-02 | OPEN — 5% budget exceeded. Core FAST PER_PAGE all-ON vs OFF median overhead was +13.27%. |
+| P1-T04 R1 | Historical technical verdict CONDITIONAL PASS. Owner accepted the reviewed correctness evidence and approved the monitoring-engine controlled exception. Final implementation and Phase 1 approval were not granted. |
+| P1-T04 R2 | Owner authorized Option B for diagnostics completion and targeted overhead reduction. Implementation and Phase 1 final approvals are pending. |
+| P1-02 | OPEN — R2 matched core all-ON overhead +11.24%, versus +19.17% matched R1. Four of eleven R2 workloads were within 5%. |
 | P1-09 | MET in isolated multi-profile, multi-page and sustained fixtures. |
 | P1-11 | Measured in P1-T04. The OFF path performed zero additional row-length reads. |
-| P1-13/P1-19 | PARTIALLY MET. Creation and nested ID loss accounting corrected, with integrated fault coverage gaps retained. |
+| P1-13/P1-19 | MET in the tested R2 identity, nested accounting and BATCHED fault paths. |
 | P1-16 | MET in the integrated fatal abort. Interrupted and unassigned profiles retain distinct semantics. |
 | P1-17 | Corrected and exercised with deterministic fault tests. Unresolved repeated disable faults quarantine the histogram. |
 | P1-18 | Owner-accepted process-wide attribution limitation retained and validated with overlapping observation windows. |
 | P1-14 | Accepted documented limitation. Exceptional export-count availability depends on an existing observable business result. |
+| P1-20 | Bounded extension executed. One repetition per frozen, OFF and all-ON state. |
+| P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
+| P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
 | Future work | Phase 2A and all subsequent tasks, merge, release and deployment require separate authorization. |
 
@@ -138,3 +142,7 @@ In addition to the mandatory obligations recorded above, exercise all-OFF versus
 Independent technical review, implementation owner approval and Phase 1 final approval remain pending. The [implementation report](P1-T04-R1-INTEGRATION-HARDENING-VALIDATION.md) and [assessment](evidence/P1-T04-R1/ASSESSMENT.md) record the over-budget result and remaining accounting and resource coverage gaps.
 
 The prior Project Owner verification of zero repository webhooks and the confirmed Emergent.sh uninstall remain applicable for this review handoff. Accessible API checks recorded zero workflows, environments and deployments. The webhook and repository Actions policy endpoints returned HTTP 403. See the [publication preflight](evidence/P1-T04-R1/PUBLICATION-PREFLIGHT.md).
+
+## P1-T04 R2
+
+The [R2 implementation report](P1-T04-R2-DIAGNOSTICS-COMPLETION-OPTIMIZATION.md) and [review assessment](evidence/P1-T04-R2/ASSESSMENT.md) retain the scope, profiles, regression, extended resource results and open overhead finding. Independent technical review and both owner approval gates remain pending.

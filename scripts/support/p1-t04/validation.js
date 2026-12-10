@@ -10,31 +10,34 @@ const checkpoint = '86e26d47d1ee130384129b423b523b7b8bf34e77';
 const checkpointTree = 'df556ec4ed2d897c01eed2acac61752bd8385edd';
 const names = ['page', 'export', 'cycle'];
 const files = ['performance-pages.csv', 'performance-export.csv', 'performance-cycles.csv'];
-const factories = names.map(name => require(path.join(current, 'diagnostics', name + '-performance'))
+const factories = dist => names.map(name => require(path.join(dist, 'diagnostics', name + '-performance'))
   ['create' + name[0].toUpperCase() + name.slice(1) + 'Performance']);
 
-function buildCheckpoint(checkout, temporary) {
-  assert(checkout, 'P1_T03_CHECKOUT must name the clean approved checkpoint checkout');
+function buildCheckpoint(checkout, temporary, revision = 'T03') {
+  const r1 = revision === 'T04-R1';
+  const expectedCommit = r1 ? '41ad66a1a5006f56346f7c8b8c3af0fd28a9353d' : checkpoint;
+  const expectedTree = r1 ? 'afb79ce7b48fb54dc3709fe07d9a4a4205d5df76' : checkpointTree;
+  assert(checkout, 'A clean approved checkpoint checkout is required');
   const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).trim();
   assert.equal(fs.realpathSync(git('rev-parse', '--show-toplevel')), fs.realpathSync(checkout));
-  assert.equal(git('rev-parse', 'HEAD'), checkpoint);
-  assert.equal(git('rev-parse', 'HEAD^{tree}'), checkpointTree);
+  assert.equal(git('rev-parse', 'HEAD'), expectedCommit);
+  assert.equal(git('rev-parse', 'HEAD^{tree}'), expectedTree);
   assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
-  const source = path.join(temporary, 'checkpoint-source');
+  const source = path.join(temporary, 'checkpoint-source-' + revision);
   fs.mkdirSync(source);
-  const archive = path.join(temporary, 'checkpoint.tar');
-  git('archive', '--format=tar', '-o', archive, checkpoint);
+  const archive = path.join(temporary, 'checkpoint-' + revision + '.tar');
+  git('archive', '--format=tar', '-o', archive, expectedCommit);
   execFileSync('tar', ['-xf', archive, '-C', source]);
   assert(fs.readFileSync(path.join(source, 'package-lock.json')).equals(fs.readFileSync(path.join(root, 'package-lock.json'))));
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(source, 'node_modules'), 'junction');
   execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.main.json'],
     { cwd: source, stdio: 'inherit' });
-  console.log('Verified incremental checkpoint commit ' + checkpoint + ' tree ' + checkpointTree);
+  console.log('Verified incremental checkpoint commit ' + expectedCommit + ' tree ' + expectedTree);
   return verifyBuild(path.join(source, 'dist', 'main', 'main'));
 }
 
-function services(bits, directory, warn = assert.fail) {
-  return factories.map((create, i) => create(bits & (1 << i) ? '1' : undefined, directory, warn));
+function services(bits, directory, warn = assert.fail, dist = current) {
+  return bits ? factories(dist).map((create, i) => create(bits & (1 << i) ? '1' : undefined, directory, warn)) : [undefined, undefined, undefined];
 }
 
 async function integrated(temporary, frozen, approved) {

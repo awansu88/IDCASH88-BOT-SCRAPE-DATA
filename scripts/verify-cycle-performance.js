@@ -31,6 +31,7 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
     await parity(temporary);
     await systemAndFaults(temporary);
     await require("./support/p1-t04/fault-tests")(temporary);
+    await require("./support/p1-t04-r2/fault-tests")(temporary);
     await require("./support/p1-t04/validation").integrated(temporary);
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

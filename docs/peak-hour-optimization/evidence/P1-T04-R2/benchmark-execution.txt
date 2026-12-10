@@ -1,0 +1,17 @@
+Verified frozen commit: 19c31146655e15b4597d4c66dde920e95f14631a
+Verified frozen tree: 58b355a026fccead350b50e462471c02aeff599a
+Frozen build provenance: fresh compile of the verified Git archive using the matching dependency lockfile
+Verified incremental checkpoint commit 41ad66a1a5006f56346f7c8b8c3af0fd28a9353d tree afb79ce7b48fb54dc3709fe07d9a4a4205d5df76
+Measured local in 5 states with 11 repetitions each
+Measured fast-per-page in 11 states with 11 repetitions each
+Measured fast-batched in 5 states with 11 repetitions each
+Measured legacy-batched in 5 states with 11 repetitions each
+Measured sustained in 5 states with 11 repetitions each
+Measured sheets-0 in 7 states with 11 repetitions each
+Measured sheets-1000 in 7 states with 11 repetitions each
+Measured sheets-10000 in 7 states with 11 repetitions each
+Measured sheets-33000 in 7 states with 11 repetitions each
+Measured sheets-50000 in 7 states with 11 repetitions each
+Measured sheets-100000 in 7 states with 11 repetitions each
+
+Exit code 0
