@@ -6,7 +6,7 @@ const Database = require('better-sqlite3');
 const { current, exercise, csv } = require('../../verify-page-performance');
 const { services } = require('../p1-t04/validation');
 const { make, project, v1 } = require('../p2a-t02/destination-tests');
-const { verifyDestinationSource, verifyLifecycleCandidate, baseline } = require('./integrity');
+const { verifyDestinationSource, verifyLifecycleCandidate, baseline } = require('../p2a-t02-r3/integrity');
 const { reviewed } = require('../p1-t01-r2/integrity');
 const { SQLiteService } = require(path.join(current, 'services/sqlite-service'));
 const { discoverDestination } = require(path.join(current, 'services/export-destination'));
@@ -206,7 +206,7 @@ function integrity() {
     const file = 'src/main/services/' + filename;
     const actual = fs.readFileSync(path.join(root, file), 'utf8');
     assert(actual.includes(from));
-    assert.throws(() => verifyLifecycleCandidate(root, file, reviewed, actual.replace(from, to)), /exact P2A-T02 R2/);
+    assert.throws(() => verifyLifecycleCandidate(root, file, reviewed, actual.replace(from, to)), new RegExp('exact P2A-T02 ' + (filename === 'database-migration.ts' ? 'R3' : 'R2')));
   }
   const ipc = 'src/main/ipc-handlers.ts';
   const handler = fs.readFileSync(path.join(root, ipc), 'utf8');

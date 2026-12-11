@@ -27,6 +27,16 @@ const bindingTriggers = {
     BEGIN SELECT RAISE(ABORT, 'Destination binding is immutable'); END`,
 };
 
+const supportedTables = ['transactions', 'app_state', 'schema_version'] as const;
+type SupportedTable = typeof supportedTables[number];
+
+function schemaTokens(sql: string): string[] {
+  // Tokenize SQLite DDL so comments and quoted literals cannot disguise constraints.
+  const pattern = /--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[a-z_][a-z_0-9]*|[^\s]/gi;
+  return (sql.match(pattern) ?? []).filter(token => !token.startsWith('--') && !token.startsWith('/*'))
+    .map(token => /^[a-z_]/i.test(token) ? token.toUpperCase() : token);
+}
+
 export class DatabaseMigration {
   private migrations: Migration[] = [
     {
@@ -100,6 +110,54 @@ export class DatabaseMigration {
     })();
   }
 
+  private verifyAdditionalSchema(version: number): void {
+    const tables = this.db.prepare("SELECT name, sql FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'")
+      .all() as { name: string; sql: string }[];
+    if (tables.length !== supportedTables.length
+      || supportedTables.some(table => !tables.some(record => record.name === table))) {
+      throw new Error('Unsupported database tables');
+    }
+
+    for (const { name, sql } of tables) {
+      const tokens = schemaTokens(sql);
+      for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (['CHECK', 'REFERENCES', 'FOREIGN', 'WITHOUT', 'STRICT', 'VIRTUAL'].includes(token)
+          || (token === 'COLLATE' && tokens[i + 1] !== 'BINARY')
+          || (token === 'CONFLICT' && tokens[i - 1] === 'ON' && tokens[i + 1] !== 'ABORT')) {
+          throw new Error('Unsupported database constraints');
+        }
+      }
+      this.verifyIndexes(name as SupportedTable);
+    }
+
+    const triggers = this.db.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger'")
+      .all() as { name: string; sql: string }[];
+    const expected = version === 2 ? Object.entries(bindingTriggers) : [];
+    if (triggers.length !== expected.length || expected.some(([name, sql]) => !triggers.some(trigger =>
+      trigger.name === name && schemaTokens(trigger.sql).join(' ') === schemaTokens(sql).join(' ')))) {
+      throw new Error('Unsupported database triggers');
+    }
+  }
+
+  private verifyIndexes(table: SupportedTable): void {
+    const indexes = this.db.prepare('SELECT name, origin, "unique", partial FROM pragma_index_list(?)')
+      .all(table) as { name: string; origin: string; unique: number; partial: number }[];
+    const columns = this.db.prepare('SELECT cid, name, coll FROM pragma_index_xinfo(?) WHERE key=1');
+    for (const index of indexes) {
+      const fields = columns.all(index.name) as { cid: number; name: string; coll: string }[];
+      if (index.partial || !fields.length || fields.some(field => field.cid < 0 || field.coll !== 'BINARY')) {
+        throw new Error('Unsupported database index');
+      }
+      if (!index.unique) continue;
+      const allowedKey = table === 'transactions' ? 'transaction_fingerprint'
+        : table === 'app_state' && index.origin === 'pk' ? 'key' : undefined;
+      if (!allowedKey || fields.length !== 1 || fields[0].name !== allowedKey) {
+        throw new Error('Unsupported database uniqueness constraint');
+      }
+    }
+  }
+
   private verifySchema(version: number): void {
     type Column = { name: string; type: string; notnull: number; pk: number; dflt_value: string | null; hidden: number };
     const defaults = (value: string | null): string | null => {
@@ -131,18 +189,22 @@ export class DatabaseMigration {
       }
       return columns;
     };
+    this.verifyAdditionalSchema(version);
     const columns = required('transactions', 'id', {
       id: ['INTEGER', false], transaction_fingerprint: ['TEXT', true], user_id: ['TEXT', true],
       account_number: ['TEXT', true], amount: ['REAL', true], process_date: ['TEXT', true],
       filter_profile: ['TEXT', true], export_status: ['TEXT', true, "'pending'"],
       exported_at: ['TEXT', false], created_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
     });
-    required('app_state', 'key', {
+    const state = required('app_state', 'key', {
       key: ['TEXT', false], value: ['TEXT', true], updated_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
     });
-    required('schema_version', 'version', {
+    const versions = required('schema_version', 'version', {
       version: ['INTEGER', false], applied_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
     });
+    if (columns.length !== (version === 2 ? 14 : 10) || state.length !== 3 || versions.length !== 2) {
+      throw new Error('Unsupported additional database columns');
+    }
     const appStateKey = this.db.prepare(`SELECT i.partial, x.name, x.coll
       FROM pragma_index_list('app_state') i, pragma_index_xinfo(i.name) x
       WHERE i.origin='pk' AND x.key=1`).all() as { partial: number; name: string; coll: string }[];
@@ -166,10 +228,6 @@ export class DatabaseMigration {
       throw new Error('Unsupported destination migration schema');
     }
     if (version === 2) {
-      const actual = this.db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?");
-      for (const [name, sql] of Object.entries(bindingTriggers)) {
-        if ((actual.get(name) as { sql: string } | undefined)?.sql !== sql) throw new Error('Missing destination integrity guard');
-      }
       if (this.db.prepare(`SELECT 1 FROM transactions WHERE NOT ((${absentBinding()}) OR (${completeBinding()})) LIMIT 1`).get()) {
         throw new Error('Invalid persisted destination binding');
       }

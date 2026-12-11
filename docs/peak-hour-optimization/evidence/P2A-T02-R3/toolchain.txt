@@ -1,0 +1,5 @@
+Node v24.22.3
+npm 11.19.1
+Electron 28.3.3
+SQLite 3.45.3
+Linux Cloud runtime; system Chromium; package regression isolated with Xvfb and temporary user data/config/cache.

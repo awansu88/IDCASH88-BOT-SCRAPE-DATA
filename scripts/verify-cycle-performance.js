@@ -70,6 +70,9 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
     fs.mkdirSync(destination);
     await require('./support/p2a-t02/destination-tests')(destination);
     await require('./support/p2a-t02-r2/hardening-tests').run(path.join(temporary, 'destination-hardening'));
+    if (process.argv.includes('--p2a-t02-r3')) {
+      await require('./support/p2a-t02-r3/schema-tests').run(path.join(temporary, 'schema-admission'));
+    }
     console.log(require('./support/p2a-t01-r2/formal-gate').completion);
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

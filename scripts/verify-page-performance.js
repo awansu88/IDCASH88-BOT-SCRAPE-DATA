@@ -694,6 +694,8 @@ if (require.main === module) (async () => {
     const lifecycleMode = process.argv.includes('--p2a-t01');
     const destinationMode = process.argv.includes('--p2a-t02');
     const destinationR2 = process.argv.includes('--p2a-t02-r2');
+    const destinationR3 = process.argv.includes('--p2a-t02-r3');
+    if (destinationR3) assert(destinationR2, 'P2A-T02 R3 requires the complete R2 gate');
     if (destinationR2) assert(destinationMode, 'P2A-T02 R2 requires the complete destination gate');
     if (destinationMode) assert(lifecycleMode, 'P2A-T02 requires the complete P2A-T01 gate');
     if (lifecycleMode) {
@@ -738,7 +740,9 @@ if (require.main === module) (async () => {
         require('./support/p1-t02/mutations')(root);
         require('./support/p2a-t01-r2/formal-negatives')();
         const { requireCompletion } = require('./support/p2a-t01-r2/formal-gate');
-        const safety = spawnSync(process.execPath, [path.join(__dirname, 'verify-cycle-performance.js')], {
+        const safetyArgs = [path.join(__dirname, 'verify-cycle-performance.js')];
+        if (destinationR3) safetyArgs.push('--p2a-t02-r3');
+        const safety = spawnSync(process.execPath, safetyArgs, {
           env: process.env, encoding: 'utf8', timeout: 90_000,
         });
         process.stdout.write(safety.stdout ?? '');
@@ -751,6 +755,11 @@ if (require.main === module) (async () => {
           verifyR2(safety);
           negatives(temporary, root);
           console.log('P2A-T02 R2 PRODUCTION-STRICT AND HARDENING VALIDATION: SATISFIED');
+        }
+        if (destinationR3) {
+          const { completion } = require('./support/p2a-t02-r3/schema-tests');
+          assert(safety.stdout.split(/\r?\n/).includes(completion), 'P2A-T02 R3 required schema cases did not complete');
+          console.log('P2A-T02 R3 SUPPORTED-SCHEMA ADMISSION VALIDATION: SATISFIED');
         }
       } else console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
