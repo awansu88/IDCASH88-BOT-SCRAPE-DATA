@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { frozen, reviewed } = require('../p1-t01-r2/integrity');
-const { verifyLifecycleCandidate } = require('../p2a-t03/integrity');
+const { verifyLifecycleCandidate } = require('../p2a-t03-r2/integrity');
 
 module.exports = function mutations(root) {
   const services = 'src/main/services/';

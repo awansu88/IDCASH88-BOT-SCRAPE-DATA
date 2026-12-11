@@ -21,12 +21,15 @@ export class DurableExportHold extends Error {
 }
 
 export function exportPayload(transaction: Transaction): ExportPayload {
-  const fingerprint = transaction.transactionFingerprint;
-  if (!/^[a-f0-9]{40}$/.test(fingerprint) || !Number.isFinite(transaction.amount)
-    || typeof transaction.userName !== 'string' || typeof transaction.processDate !== 'string') {
+  return canonicalExportPayload(transaction.transactionFingerprint, transaction.userName, transaction.amount, transaction.processDate);
+}
+
+export function canonicalExportPayload(fingerprint: string, userId: string, amount: number, timestamp: string): ExportPayload {
+  if (!/^[a-f0-9]{40}$/.test(fingerprint) || !Number.isFinite(amount)
+    || typeof userId !== 'string' || typeof timestamp !== 'string') {
     throw new Error('Invalid durable export payload');
   }
-  return [transaction.userName, transaction.amount, fingerprint.slice(0, 8).toUpperCase(), transaction.processDate];
+  return [userId, amount, fingerprint.slice(0, 8).toUpperCase(), timestamp];
 }
 
 function binding(destination: ExportDestination) {

@@ -117,6 +117,11 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       return { data: { values: remote.map(row => [row[options.range.includes('!D') ? 2 : 0]]) } };
     },
     async batchGetByDataFilter(options) {
+      if (scenario.r2StopOnRecoveryRead) requestedStop ??= engine.stopMonitoring();
+      if (scenario.r2StartupReadFailure) throw privateError;
+      if (scenario.r2Sentinel?.stage === (options.requestBody.valueRenderOption === 'FORMULA' ? 'formula' : 'grid')) {
+        throw scenario.r2Sentinel.error;
+      }
       const [filter] = options.requestBody.dataFilters;
       assert.equal(filter.gridRange.sheetId, 0);
       assert.equal(filter.gridRange.startColumnIndex, 1);
@@ -128,6 +133,8 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     },
     async batchUpdateByDataFilter(options) {
       trace.push(['durable-values-update', options]);
+      if (scenario.r2Sentinel?.stage === 'send') throw scenario.r2Sentinel.error;
+      if (scenario.r2Sentinel?.stage === 'ack') return { data: { response: scenario.r2Sentinel.error } };
       const [request] = options.requestBody.data;
       const { gridRange } = request.dataFilter;
       assert.equal(gridRange.sheetId, 0);
@@ -232,6 +239,18 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     };
   }
   if (scenario.sqliteFailure) sqlite.claimTransaction = async () => { throw privateError; };
+  const pageContext = new AsyncLocalStorage();
+  let releaseFirstPage;
+  const firstPageComplete = new Promise(resolve => { releaseFirstPage = resolve; });
+  if (scenario.causal) {
+    const drain = engine.drainDurablePending.bind(engine);
+    engine.drainDurablePending = async (trigger, correlation) => {
+      trace.push(['causal-trigger', ...pageContext.getStore(), trigger]);
+      const result = await drain(trigger, correlation);
+      trace.push(['causal-settled', ...pageContext.getStore(), trigger]);
+      return result;
+    };
+  }
   const selector = engine.sourceModeSelector;
   const select = selector.selectForCycle.bind(selector);
   selector.selectForCycle = input => {
@@ -263,7 +282,14 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
             trace.push(['callback-start', page.pageNumber]);
             if (scenario.callbackFailure || (scenario.workload?.interrupted && workloadContext.getStore() === 2
               && page.pageNumber === 2)) throw privateError;
-            await request.onPage(page);
+            if (scenario.causal) {
+              const worker = workloadContext.getStore();
+              if (worker !== 0) await firstPageComplete;
+              trace.push(['causal-page-start', worker, page.pageNumber]);
+              await pageContext.run([worker, page.pageNumber], () => request.onPage(page));
+              trace.push(['causal-page-end', worker, page.pageNumber]);
+              if (worker === 0 && page.pageNumber === 1) releaseFirstPage();
+            } else await request.onPage(page);
             trace.push(['callback-end', page.pageNumber]);
             if (scenario.stopAfterCallback) engine.isRunning = false;
           } : undefined,
@@ -299,8 +325,25 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         await sqlite.claimTransaction({ ...raw, transactionFingerprint: fingerprint.generate(raw),
           filterProfile: 'seed', exportStatus: 'pending' }, verified);
       }
+      if (scenario.r2StartupState) {
+        const store = sqlite.durableExport();
+        const intent = store.prepare(verified, 2, await sqlite.getPendingExports(verified));
+        if (scenario.r2StartupState !== 'PREPARED') store.transition(intent.id, 'UNRESOLVED');
+        if (scenario.r2StartupState === 'ACKNOWLEDGED') store.acknowledge(intent.id);
+      }
+      if (scenario.r2SkippedStartup) {
+        sqlite.durableExport().prepare(verified, 2, await sqlite.getPendingExports(verified));
+        sheets.isConnected = () => false;
+        sheets.getLatestExportedKeyId = async () => 'SYNTHETIC';
+        const resolve = engine.resolveResumeMarker.bind(engine);
+        engine.resolveResumeMarker = async () => {
+          sheets.isConnected = () => true;
+          await resolve();
+        };
+      }
       sqlite.close();
       await sqlite.initialize();
+      if (scenario.r2ExistingMarker) await sqlite.saveResumeMarker(scenario.r2ExistingMarker, verified);
       if (scenario.recoverRemoteMatch) remote.push([raw.userName, raw.amount,
         fingerprint.generate(raw).slice(0, 8).toUpperCase(), raw.processDate]);
     }
@@ -309,6 +352,16 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     if (service) engine.performanceRun = service.id();
     const services = [performanceService, exportService, cycleService].filter(Boolean);
     const counts = () => services.map(service => service.sink.accounting);
+    if (scenario.r2Sentinel?.stage === 'startup') {
+      engine.recoverPendingExports = async () => { throw scenario.r2Sentinel.error; };
+    }
+    for (const [stage, table] of [['snapshot', 'export_snapshots'], ['intent', 'export_intents'], ['finalize', 'app_state']]) {
+      if (scenario.r2Sentinel?.stage === stage) {
+        const message = scenario.r2Sentinel.error.message.replace(/'/g, "''");
+        sqlite.getDb().exec(`CREATE TEMP TRIGGER sentinel_${stage} BEFORE INSERT ON ${table}
+          BEGIN SELECT RAISE(ABORT,'${message}'); END`);
+      }
+    }
     scenario.configureDiagnostics?.(engine);
     const snapshots = [];
     const sampleResources = scenario.workload?.sampleIntervalMs;

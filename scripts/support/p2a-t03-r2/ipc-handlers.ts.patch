@@ -1,0 +1,32 @@
+diff --git a/src/main/ipc-handlers.ts b/src/main/ipc-handlers.ts
+index 2f79bc7..11f3ec5 100644
+--- a/src/main/ipc-handlers.ts
++++ b/src/main/ipc-handlers.ts
+@@ -275,19 +275,25 @@ export function registerIPCHandlers(services: Services) {
+     catch (error: any) { return { success: false, error: error.message }; }
+   };
+ 
++  const durableMaintenance = <T>(message: string, fn: (arg: T) => Promise<unknown>) =>
++    wrap1<T>(async arg => {
++      try { return await fn(arg); }
++      catch { throw new Error(message); }
++    });
++
+   // --- Maintenance ------------------------------------------
+   ipcMain.handle('maintenance:db-health',        wrap(() => maint.getDbHealth()));
+   ipcMain.handle('maintenance:vacuum',           exclusive(wrap(() => maint.vacuum())));
+   ipcMain.handle('maintenance:analyze',          exclusive(wrap(() => maint.analyze())));
+   ipcMain.handle('maintenance:reindex',          exclusive(wrap(() => maint.reindex())));
+   ipcMain.handle('maintenance:cleanup-preview',  wrap1<number>(async (days) => maint.cleanupPreview(days)));
+-  ipcMain.handle('maintenance:cleanup-execute',  exclusive(wrap1<number>(async (days) => maint.cleanupExecute(days))));
++  ipcMain.handle('maintenance:cleanup-execute',  exclusive(durableMaintenance<number>('Database cleanup could not be completed safely.', days => maint.cleanupExecute(days))));
+   ipcMain.handle('maintenance:resume-get',       wrap(() => maint.getResumeMarker()));
+   ipcMain.handle('maintenance:resume-set',       exclusive(wrap1<string>(async (v) => maint.setResumeMarker(v))));
+   ipcMain.handle('maintenance:resume-reset',     exclusive(wrap(() => maint.resetResumeMarker())));
+   ipcMain.handle('maintenance:backup-list',      wrap(async () => maint.listBackups()));
+   ipcMain.handle('maintenance:backup-create',    wrap1<'db-only' | 'full'>(async (mode) => maint.createBackup(mode)));
+-  ipcMain.handle('maintenance:backup-restore',   exclusive(wrap1<string>(async (p) => maint.restoreBackup(p))));
++  ipcMain.handle('maintenance:backup-restore',   exclusive(durableMaintenance<string>('Backup restore could not be completed safely.', backup => maint.restoreBackup(backup))));
+   ipcMain.handle('maintenance:logs-open',        wrap(() => maint.openLogsFolder()));
+   ipcMain.handle('maintenance:logs-clear',       wrap(() => maint.clearLogs()));
+   ipcMain.handle('maintenance:logs-export',      wrap(async () => {

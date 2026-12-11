@@ -1,3 +1,4 @@
+import { verifyDurableEvidence } from './durable-evidence-validation';
 import Database from 'better-sqlite3';
 import { intentIndexes, intentTables, intentTriggers } from './export-intent-schema';
 import { getLogger } from './logger-service';
@@ -109,7 +110,7 @@ export class DatabaseMigration {
     logger.info(`Current database version: ${currentVersion}`);
     
     if (![0, 1, 2, 3].includes(currentVersion)) throw new Error('Unsupported database schema version');
-    if (currentVersion > 0) this.verifySchema(currentVersion);
+    if (currentVersion > 0 && currentVersion < 3) this.verifySchema(currentVersion);
     this.db.transaction(() => {
       for (const migration of this.migrations.filter(item => item.version > currentVersion)) {
         migration.up(this.db);
@@ -117,6 +118,7 @@ export class DatabaseMigration {
         if (migration.version === 2) this.verifySchema(2);
       }
       this.verifySchema(3);
+      verifyDurableEvidence(this.db);
     })();
   }
 

@@ -266,6 +266,10 @@ export class MonitoringEngine {
         this.isRunning = false;
         this.setState('ERROR');
         getLogger().error('Monitoring run failed', this.safeError(error));
+        if (this.enforceDestination) {
+          throw new Error(this.lifecycle.hold ? 'Monitoring startup is on hold'
+            : run.controller.signal.aborted ? 'Monitoring startup was stopped' : 'Durable monitoring startup failed');
+        }
         throw error;
       });
     void this.lifecycle.track(run, task).catch(startupFailed);
@@ -317,29 +321,23 @@ export class MonitoringEngine {
       this.resumeMarker = await this.sqliteService.getResumeMarker(verified);
     }
     if (signal.aborted) throw new Error('Monitoring startup was stopped');
-    // Never use D-column membership to change a marker ahead of durable recovery.
-    let recoverBeforeMarker = false;
+    // Finish durable startup work before synchronizing a marker from Sheets.
+    const startupCorrelation = this.exportPerformance ? { run: this.performanceRun } : undefined;
     if (this.destination) {
-      try {
-        this.sqliteService.assertHistoricalExportClear();
-        recoverBeforeMarker = Boolean(this.sqliteService.durableExport().active(this.destination));
-      } catch {
-        recoverBeforeMarker = true;
-      }
-    }
-    if (recoverBeforeMarker) {
-      await this.recoverPendingExports({ force: true }, 'startup',
-        this.exportPerformance ? { run: this.performanceRun } : undefined);
+      const result = await this.recoverPendingExports({ force: true }, 'startup', startupCorrelation);
       if (signal.aborted) throw new Error('Monitoring startup was stopped');
+      if (result.failureClass || result.skipped || result.remaining !== 0
+        || this.sqliteService.durableExport().hasHistoricalPending()
+        || this.sqliteService.durableExport().active(this.destination)) {
+        throw new Error('Durable startup recovery did not settle');
+      }
     }
     await this.resolveResumeMarker();
     if (signal.aborted) throw new Error('Monitoring startup was stopped');
 
-    // Startup recovery is independent of browser rediscovery and its
-    // fingerprint cache. The force option bypasses only cycle backoff.
-    if (!recoverBeforeMarker) await this.recoverPendingExports({ force: true }, 'startup',
-      this.exportPerformance ? { run: this.performanceRun } : undefined);
-
+    if (!this.destination) {
+      await this.recoverPendingExports({ force: true }, 'startup', startupCorrelation);
+    }
     if (signal.aborted) throw new Error('Monitoring startup was stopped');
     ready();
     if (!signal.aborted) await this.runMonitoringLoop();

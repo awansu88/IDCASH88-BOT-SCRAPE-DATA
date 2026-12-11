@@ -336,7 +336,7 @@ async function run(approved) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-module.exports = { run };
+module.exports = { run, open, make, fixture, a };
 if (require.main === module) {
   const execution = process.argv[2]?.startsWith('--') ? child(process.argv[2], process.argv[3]) : run(process.argv[2]);
   execution.catch(error => { console.error(error); process.exitCode = 1; });

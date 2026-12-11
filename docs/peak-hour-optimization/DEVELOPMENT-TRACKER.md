@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T03 R1 ONLY |
+| 2A | ACTIVE — P2A-T03 R2 ONLY |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -31,7 +31,8 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P2A-T02 R1 | Final independent verdict CORRECTION REQUIRED. Owner implementation approval was not granted. The owner authorized use as the R2 correction baseline only. The nine patches initially awaited approval. The owner subsequently approved them for development with T02 R3. |
 | P2A-T02 R2 | Historical independent verdict CONDITIONAL PASS. The owner authorized R3 correction. Final implementation approval was not granted. The thirteen R1/R2 patches initially awaited approval. The owner subsequently approved them for development with T02 R3. |
 | P2A-T02 R3 | Owner approved cumulative T02 R1/R2/R3 for development, including all 14 exact controlled exceptions. Owner-approved acceptance is 27 MET / 4 PARTIAL for T02, 22 MET / 2 PARTIAL for R2 and 12 MET for R3. F15-01, F15-03, F15-09, F15-10 and F15-11 resolved in tested scope. |
-| P2A-T03 R1 | Immutable export snapshots and durable write intents submitted for technical review. Candidate exception and implementation owner approvals remain pending. |
+| P2A-T03 R1 | Historical independent verdict CORRECTION REQUIRED with 26 MET and 10 PARTIALLY MET. Six R1 candidate exceptions and final implementation approval remain pending. |
+| P2A-T03 R2 | Targeted durable evidence, startup admission, causal parity, accounting and sanitization correction. Independent review and implementation owner approval remain pending. |
 | Controlled Cutover & Evidence-Based Recovery | Owner-approved Option C. Bound historical pending rows without reliable send evidence hold the affected destination. Key absence, key membership and a newly prepared snapshot are insufficient proof. Mandatory Phase 7 release gate. |
 | Retained P2A-T02 deferrals | R2-C10 / F15-07 PARTIALLY MET, mandatory at T04/T07. R2-C14 / F15-06 PARTIALLY MET, mandatory at T07. Actual process-interrupted migration UNVERIFIED, mandatory at T07. |
 | Retained F15 dependencies | F15-02 partially met in T03 numeric transport fixtures. Mandatory T04/T07 closure remains. F15-04 mandatory at T05. F15-05 mandatory at T06. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
@@ -194,3 +195,10 @@ The [T03 report](P2A-T03-R1-IMMUTABLE-SNAPSHOT-DURABLE-WRITE-INTENT.md) records 
 Stop acquisition and settle started workers and outstanding remote operations. Inventory pending transactions and establish historical outcomes using reliable evidence. Verify the absence of unresolved or potentially outstanding historical writes, a consistent database backup, and the migration and rollback prerequisites. A zero pending count alone is insufficient. Keep affected destinations blocked from unrestricted production writes while any prerequisite is unverified.
 
 Technical review and implementation owner approval remain pending. P2A-T04, Phase 2B, subsequent tasks, production migration, merge, release and deployment remain unauthorized.
+
+
+## P2A-T03 R2
+
+The [R2 correction report](P2A-T03-R2-DURABLE-EVIDENCE-INTEGRITY-RECOVERY-GATE.md) and [acceptance matrices](evidence/P2A-T03-R2/ASSESSMENT.md) retain the R1 reproductions and R2 execution. F19-01 is a documented conservative single-destination limitation. F19-02 remains mandatory at T04/T07 and for live pre-release validation. F19-03 actual issued-request crash combinations remain mandatory at T07. F19-05 maintenance and configuration validation remains mandatory at T04/T05/T07. F19-06 remains Phase 2C optimization input and mandatory Phase 3 measurement, including full B:E amplification, placement, metadata, SQLite statements, storage growth, startup integrity validation and sustained PER_PAGE performance.
+
+Option C and the mandatory Phase 7 controlled cutover remain in force. Full F14 and F15 acceptance remain pending. P2A-T04, subsequent tasks, production migration, merge, release and deployment remain unauthorized.

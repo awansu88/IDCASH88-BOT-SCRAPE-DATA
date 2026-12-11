@@ -219,6 +219,7 @@ export class PendingExportRecovery {
       const pending = await this.sqliteService.getPendingExports(destination)
         .finally(() => endExportSpan(metric, 'pending', pendingStarted));
       result = this.resultWithPending(null, pending.length);
+      result.pendingFound = pending.length;
       if (metric) observe(() => { metric.pendingDepth = metric.selected = pending.length; });
       const active = store.active(destination);
       const recovered = new Set<string>();
@@ -233,7 +234,9 @@ export class PendingExportRecovery {
           store.acknowledge(active.id);
         }
         localFinalization = true;
-        store.finalize(active.id, destination);
+        const finalizeStarted = exportSpan(metric);
+        try { store.finalize(active.id, destination); }
+        finally { endExportSpan(metric, 'finalize', finalizeStarted); }
         localFinalization = false;
         unresolvedRecovery = false;
         active.rows.forEach(row => recovered.add(row.fingerprint));
@@ -282,7 +285,10 @@ export class PendingExportRecovery {
         this.scheduleBackoff();
       }
     }
-    result.remaining = await this.sqliteService.getPendingExportCount();
+    const countStarted = exportSpan(metric);
+    try { result.remaining = await this.sqliteService.getPendingExportCount(); }
+    finally { endExportSpan(metric, 'pending', countStarted); }
+    if (metric && metric.pendingDepth === null) observe(() => { metric.pendingDepth = result.remaining; });
     return result;
   }
 

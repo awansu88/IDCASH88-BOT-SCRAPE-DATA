@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { verifyLifecycleCandidate } = require('../p2a-t03/integrity');
+const { verifyLifecycleCandidate } = require('../p2a-t03-r2/integrity');
 const { frozen, reviewed, fast, ingest, hash, historical, verifyCandidate } = require('./integrity');
 
 module.exports = function runMutations(root, temporaryDirectory) {

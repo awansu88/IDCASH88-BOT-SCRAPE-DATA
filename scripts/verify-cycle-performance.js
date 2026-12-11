@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { frozen, reviewed } = require('./support/p1-t01-r2/integrity');
-const { verifyLifecycleCandidate, verifyCoordinator } = require('./support/p2a-t03/integrity');
+const { verifyLifecycleCandidate, verifyCoordinator } = require('./support/p2a-t03-r2/integrity');
 const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
 
 (async () => {
