@@ -96,7 +96,8 @@ export class SQLiteService {
     if (!this.db) throw new Error('Database not initialized');
 
     if (this.requireDestination && !destination) throw new Error('A verified export destination is required');
-    if (destination) assertDestination(destination);
+    if (this.requireDestination && destination) assertVerifiedDestination(destination);
+    else if (destination) assertDestination(destination);
     if (!this.claimTransactionStatement) {
       this.claimTransactionStatement = this.db.prepare(`
       INSERT INTO transactions (

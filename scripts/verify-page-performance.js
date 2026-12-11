@@ -68,7 +68,7 @@ function rowState(sqlite) {
 }
 
 async function exercise(directory, dist, scenario = {}, performanceService, exportService, cycleService) {
-  require(path.join(dist, 'services/logger-service')).getLogger = noLog;
+  require(path.join(dist, 'services/logger-service')).getLogger = scenario.testLogger ? () => scenario.testLogger : noLog;
   const { MonitoringEngine } = require(path.join(dist, 'services/monitoring-engine'));
   const { FingerprintGenerator } = require(path.join(dist, 'services/fingerprint-generator'));
   const { TransactionValidator } = require(path.join(dist, 'services/transaction-validator'));
@@ -88,11 +88,14 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
   const sheets = new GoogleSheetsService({});
   sheets.currentConfig = { spreadsheetId: 'PRIVATE_SHEET_ID' };
   let metadataReads = 0;
+  const metadataTrace = [];
   sheets.sheetsClient = { spreadsheets: {
     async get() {
       const options = scenario.destinationScope;
       const nth = ++metadataReads;
-      if (nth === options?.failMetadataAt) throw privateError;
+      metadataTrace.push({ beforeBusinessTraceIndex: trace.length, call: nth });
+      if (scenario.destinationScope?.stopAtMetadata === nth) requestedStop ??= engine.stopMonitoring();
+      if (nth === options?.failMetadataAt) throw options.metadataError ?? privateError;
       return { data: { spreadsheetId: options?.spreadsheetId ?? 'PRIVATE_SHEET_ID', sheets: [
         { properties: { title: options?.title ?? 'MASTER', sheetId: nth >= (options?.replaceAt ?? Infinity)
           || (options?.replaceAfterUpdate && remote.length > 0) ? 42 : 0 } },
@@ -102,6 +105,11 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       trace.push(['sheets-get', options]);
       if (options.range.endsWith('!B1:E1')) return { data: { values: [['USER ID','AMOUNT','KEY_ID','TIME STAMP']] } };
       const key = options.range.includes('!D');
+      if (key && scenario.destinationScope?.stopAtRecoveryRead
+        && options.valueRenderOption === 'UNFORMATTED_VALUE'
+        && trace.some(([kind, method]) => kind === 'sqlite' && method === 'getPendingExports')) {
+        requestedStop ??= engine.stopMonitoring();
+      }
       if (scenario.workload?.sheetRows !== undefined) return { data: { values: scenario.workload.sheetRows } };
       if (scenario.readFailure && key) throw privateError;
       if (scenario.remoteRows !== undefined) return { data: { values: Array.from({ length: scenario.remoteRows },
@@ -156,6 +164,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       sqlite[method] = (...args) => {
         trace.push(['sqlite', method, args]);
         if (scenario.finalizeFailure && method === 'updateExportStatus') throw privateError;
+        if (scenario.markerFailure && method === 'saveResumeMarker') throw privateError;
         return original(...args);
       };
     }
@@ -254,6 +263,16 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       await sqlite.claimTransaction({ ...raw, transactionFingerprint: fp, filterProfile: 'seed', exportStatus: 'pending' });
       remote.push([raw.userName, raw.amount, fp.slice(0, 8).toUpperCase(), raw.processDate]);
     }
+    if (scenario.boundPendingOnOpen) {
+      const raw = new RawHttpHtmlParser().parse(first).transactions[0];
+      const verified = await sheets.verifyDestination();
+      await sqlite.claimTransaction({ ...raw, transactionFingerprint: fingerprint.generate(raw),
+        filterProfile: 'seed', exportStatus: 'pending' }, verified);
+      sqlite.close();
+      await sqlite.initialize();
+      if (scenario.recoverRemoteMatch) remote.push([raw.userName, raw.amount,
+        fingerprint.generate(raw).slice(0, 8).toUpperCase(), raw.processDate]);
+    }
     engine.isRunning = true;
     const service = performanceService ?? exportService ?? cycleService;
     if (service) engine.performanceRun = service.id();
@@ -274,8 +293,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       if (scenario.legacyAtStartup) {
         sqlite.getDb().prepare(`INSERT INTO transactions(transaction_fingerprint,user_id,account_number,amount,
           process_date,filter_profile) VALUES (?,?,?,?,?,?)`).run('a'.repeat(40), 'synthetic', 'synthetic', 1, 'synthetic', 'synthetic');
+        sqlite.close();
+        await sqlite.initialize();
       }
-      if (scenario.stopDuringExport) {
+      if (scenario.stopDuringExport || scenario.strictRun) {
         engine.isRunning = false;
         const joined = new Promise((resolve, reject) => {
           engine.runMonitoringLoop = async () => {
@@ -285,8 +306,8 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         });
         await engine.startMonitoring(panel);
         await joined;
-        if (!requestedStop) throw new Error('Expected an active export to request STOP');
-        await requestedStop;
+        if (scenario.stopDuringExport && !requestedStop) throw new Error('Expected an active export to request STOP');
+        await (requestedStop ?? engine.stopMonitoring());
       } else if (scenario.restart) {
         engine.isRunning = false;
         engine.runMonitoringLoop = async () => {};
@@ -320,7 +341,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       if (scenario.traceSqlite && error instanceof TypeError) throw error;
       if (error === privateError) failure = 'same-business-error';
       else failure = error.terminationReason || error.name;
-    } finally { if (sampler) clearInterval(sampler); }
+    } finally {
+      if (sampler) clearInterval(sampler);
+      if (requestedStop) await requestedStop.catch(() => {});
+    }
     const processingMs = performance.now() - start;
     const during = counts();
     const resource = cpuStart && { cpu: process.cpuUsage(cpuStart), memoryStart, memoryEnd: process.memoryUsage() };
@@ -331,7 +355,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     }
     const flushMs = performance.now() - flushStart;
     return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(engine.destination), failure },
-      metadataReads, bindings: scenario.destinationScope && sqlite.getDb().prepare(
+      metadataReads, metadataTrace, monitoringState: engine.getState(), bindings: scenario.destinationScope && sqlite.getDb().prepare(
         'SELECT spreadsheet_id, worksheet_id, worksheet_title, binding_version FROM transactions ORDER BY rowid').all(),
       processingMs, flushMs, during, after: counts(), resource, snapshots };
   } finally {
@@ -669,6 +693,8 @@ if (require.main === module) (async () => {
   try {
     const lifecycleMode = process.argv.includes('--p2a-t01');
     const destinationMode = process.argv.includes('--p2a-t02');
+    const destinationR2 = process.argv.includes('--p2a-t02-r2');
+    if (destinationR2) assert(destinationMode, 'P2A-T02 R2 requires the complete destination gate');
     if (destinationMode) assert(lifecycleMode, 'P2A-T02 requires the complete P2A-T01 gate');
     if (lifecycleMode) {
       assert(process.argv.includes('--require-frozen') && process.argv.includes('--integration'),
@@ -696,6 +722,10 @@ if (require.main === module) (async () => {
           const scoped = path.join(temporary, 'destination-reference');
           fs.mkdirSync(scoped);
           await require('./support/p2a-t02/destination-tests')(scoped, preceding);
+          if (destinationR2) {
+            const r1 = buildCheckpoint(process.env.P2A_T02_R1_CHECKOUT, temporary, 'T02-R1');
+            await require('./support/p2a-t02-r2/hardening-tests').run(path.join(scoped, 'r2'), preceding, r1);
+          }
         }
         if (process.argv.includes('--r2')) {
           const review = buildCheckpoint(process.env.P1_T04_R1_CHECKOUT, temporary, 'T04-R1');
@@ -716,6 +746,12 @@ if (require.main === module) (async () => {
         requireCompletion(safety);
         console.log('P2A-T01 SAFETY VALIDATION: SATISFIED');
         if (destinationMode) console.log('P2A-T02 DESTINATION AND MIGRATION VALIDATION: SATISFIED');
+        if (destinationR2) {
+          const { verifyR2, negatives } = require('./support/p2a-t02-r2/formal-gate');
+          verifyR2(safety);
+          negatives(temporary, root);
+          console.log('P2A-T02 R2 PRODUCTION-STRICT AND HARDENING VALIDATION: SATISFIED');
+        }
       } else console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {

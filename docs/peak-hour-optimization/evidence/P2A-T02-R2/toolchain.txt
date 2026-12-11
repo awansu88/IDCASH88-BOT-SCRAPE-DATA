@@ -1,0 +1,9 @@
+Linux Cloud isolated fixtures.
+Node CLI v22.23.5. npm 11.19.1. Electron 28.3.3.
+System Chromium 156.0.8078.79 and Xvfb.
+Frozen 19c31146655e15b4597d4c66dde920e95f14631a.
+Historical P1-T03 86e26d47d1ee130384129b423b523b7b8bf34e77.
+Phase 1 cecabfaba1db5ead34b9e8e770becf0c26a788f9.
+T01 R2 a45323b775ce6a416c1c6459c18053a95333c6dc.
+T02 R1 51e21d1016419c8e39b494109ce44a4c2c04934f.
+Final reference provenance and trees are in formal-parity.txt.

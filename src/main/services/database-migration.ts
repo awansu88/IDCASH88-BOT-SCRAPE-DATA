@@ -101,27 +101,70 @@ export class DatabaseMigration {
   }
 
   private verifySchema(version: number): void {
-    const columns = this.db.pragma('table_info(transactions)') as { name: string; type: string; notnull: number; pk: number }[];
-    const expected = { id: 'INTEGER', transaction_fingerprint: 'TEXT', user_id: 'TEXT',
-      account_number: 'TEXT', amount: 'REAL', process_date: 'TEXT', filter_profile: 'TEXT',
-      export_status: 'TEXT', exported_at: 'TEXT', created_at: 'TEXT' };
+    type Column = { name: string; type: string; notnull: number; pk: number; dflt_value: string | null; hidden: number };
+    const defaults = (value: string | null): string | null => {
+      let text = value?.trim();
+      while (text?.startsWith('(') && text.endsWith(')')) text = text.slice(1, -1).trim();
+      if (text?.toUpperCase() === 'CURRENT_TIMESTAMP') return 'CURRENT_TIMESTAMP';
+      return text ?? null;
+    };
+    const affinity = (declared: string): string => {
+      const type = declared.toUpperCase();
+      if (type.includes('INT')) return 'INTEGER';
+      if (/CHAR|CLOB|TEXT/.test(type)) return 'TEXT';
+      if (!type || type.includes('BLOB')) return 'BLOB';
+      if (/REAL|FLOA|DOUB/.test(type)) return 'REAL';
+      return 'NUMERIC';
+    };
+    const required = (table: string, primary: string,
+      specification: Record<string, readonly [type: string, required: boolean, defaultValue?: string]>): Column[] => {
+      const tableInfo = this.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?")
+        .get(table) as { sql: string } | undefined;
+      const columns = this.db.prepare('SELECT * FROM pragma_table_xinfo(?)').all(table) as Column[];
+      const primaryColumns = columns.filter(column => column.pk !== 0);
+      if (!tableInfo || primaryColumns.length !== 1 || primaryColumns[0].name !== primary
+        || !Object.entries(specification).every(([name, [type, notnull, defaultValue]]) => columns.some(column =>
+          column.name === name && column.hidden === 0 && affinity(column.type) === type
+          && (name !== primary || type !== 'INTEGER' || column.type.toUpperCase() === 'INTEGER')
+          && (name === primary || Boolean(column.notnull) === notnull) && defaults(column.dflt_value) === (defaultValue ?? null)))) {
+        throw new Error('Unsupported destination migration schema');
+      }
+      return columns;
+    };
+    const columns = required('transactions', 'id', {
+      id: ['INTEGER', false], transaction_fingerprint: ['TEXT', true], user_id: ['TEXT', true],
+      account_number: ['TEXT', true], amount: ['REAL', true], process_date: ['TEXT', true],
+      filter_profile: ['TEXT', true], export_status: ['TEXT', true, "'pending'"],
+      exported_at: ['TEXT', false], created_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
+    });
+    required('app_state', 'key', {
+      key: ['TEXT', false], value: ['TEXT', true], updated_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
+    });
+    required('schema_version', 'version', {
+      version: ['INTEGER', false], applied_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
+    });
+    const appStateKey = this.db.prepare(`SELECT i.partial, x.name, x.coll
+      FROM pragma_index_list('app_state') i, pragma_index_xinfo(i.name) x
+      WHERE i.origin='pk' AND x.key=1`).all() as { partial: number; name: string; coll: string }[];
+    if (appStateKey.length !== 1 || appStateKey[0].partial || appStateKey[0].name !== 'key' || appStateKey[0].coll !== 'BINARY') {
+      throw new Error('Unsupported app state key');
+    }
     const indexes = this.db.pragma('index_list(transactions)') as { name: string; unique: number; partial: number }[];
     const uniqueFingerprint = indexes.some(index => {
       if (!index.unique || index.partial) return false;
-      const fields = this.db.prepare('SELECT name FROM pragma_index_info(?)').all(index.name) as { name: string }[];
-      return fields.length === 1 && fields[0].name === 'transaction_fingerprint';
+      const fields = this.db.prepare('SELECT name, coll FROM pragma_index_xinfo(?) WHERE key=1')
+        .all(index.name) as { name: string; coll: string }[];
+      return fields.length === 1 && fields[0].name === 'transaction_fingerprint' && fields[0].coll === 'BINARY';
     });
-    const hasTables = ['app_state', 'schema_version'].every(table => this.db.prepare(
-      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table));
-    const legacy = Object.entries(expected).every(([name, type]) => columns.some(column =>
-      column.name === name && column.type.toUpperCase() === type
-      && (name === 'id' ? column.pk === 1 : name === 'exported_at' || column.notnull === 1)));
     const bindings = destinationColumns.every((name, index) => {
       const column = columns.find(item => item.name === name);
       return version === 1 ? !column : column && column.notnull === 0 && column.pk === 0
+        && column.hidden === 0 && column.dflt_value === null
         && column.type.toUpperCase() === (index % 2 ? 'INTEGER' : 'TEXT');
     });
-    if (!hasTables || !legacy || !uniqueFingerprint || !bindings) throw new Error('Unsupported destination migration schema');
+    if (indexes.some(index => (index as { origin?: string }).origin === 'pk') || !uniqueFingerprint || !bindings || this.getCurrentVersion() !== version) {
+      throw new Error('Unsupported destination migration schema');
+    }
     if (version === 2) {
       const actual = this.db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?");
       for (const [name, sql] of Object.entries(bindingTriggers)) {
@@ -134,7 +177,7 @@ export class DatabaseMigration {
   }
 
   private getCurrentVersion(): number {
-    const tables = this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
+    const tables = this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'").all();
     if (!tables.length) return 0;
     const versions = this.db.prepare('SELECT version FROM schema_version').all() as { version: number }[];
     if (versions.length !== 1 || versions[0].version === 0) throw new Error('Invalid database version metadata');

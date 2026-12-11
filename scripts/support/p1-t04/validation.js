@@ -17,8 +17,9 @@ function buildCheckpoint(checkout, temporary, revision = 'T03') {
   const r1 = revision === 'T04-R1';
   const r2 = revision === 'T04-R2';
   const lifecycle = revision === 'T01-R2';
-  const expectedCommit = lifecycle ? 'a45323b775ce6a416c1c6459c18053a95333c6dc' : r2 ? 'cecabfaba1db5ead34b9e8e770becf0c26a788f9' : r1 ? '41ad66a1a5006f56346f7c8b8c3af0fd28a9353d' : checkpoint;
-  const expectedTree = lifecycle ? '4a22602bb381c2ed459fcc5035160111ebfd933a' : r2 ? '5a8c6be0d85f0dea55f12d0109cd35bc54d938c4' : r1 ? 'afb79ce7b48fb54dc3709fe07d9a4a4205d5df76' : checkpointTree;
+  const binding = revision === 'T02-R1';
+  const expectedCommit = binding ? '51e21d1016419c8e39b494109ce44a4c2c04934f' : lifecycle ? 'a45323b775ce6a416c1c6459c18053a95333c6dc' : r2 ? 'cecabfaba1db5ead34b9e8e770becf0c26a788f9' : r1 ? '41ad66a1a5006f56346f7c8b8c3af0fd28a9353d' : checkpoint;
+  const expectedTree = binding ? 'c80d3fc492aac7eb41505495707f19c68ab86cd4' : lifecycle ? '4a22602bb381c2ed459fcc5035160111ebfd933a' : r2 ? '5a8c6be0d85f0dea55f12d0109cd35bc54d938c4' : r1 ? 'afb79ce7b48fb54dc3709fe07d9a4a4205d5df76' : checkpointTree;
   assert(checkout, 'A clean approved checkpoint checkout is required');
   const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).trim();
   assert.equal(fs.realpathSync(git('rev-parse', '--show-toplevel')), fs.realpathSync(checkout));

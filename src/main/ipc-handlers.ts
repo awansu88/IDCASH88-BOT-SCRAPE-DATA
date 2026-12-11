@@ -127,9 +127,12 @@ export function registerIPCHandlers(services: Services) {
   });
   
   ipcMain.handle('google:save-config', exclusive(async (_, sourceCredPath: string, spreadsheetId: string) => {
+    let failure = 'Export destination could not be verified.';
     try {
       const destination = await services.googleSheetsService.verifyConfigurationDestination(sourceCredPath, spreadsheetId);
+      failure = 'Export destination is blocked by pending work.';
       services.sqliteService.assertPendingDestination(destination);
+      failure = 'Google Sheets configuration could not be saved.';
       const credPath = await services.googleSheetsService.saveCredentialFile(sourceCredPath);
       
       const config = {
@@ -147,8 +150,9 @@ export function registerIPCHandlers(services: Services) {
       
       await services.configManager.saveGoogleSheetsConfig(config);
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch {
+      logger.warn(failure);
+      return { success: false, error: failure };
     }
   }));
   
@@ -171,8 +175,10 @@ export function registerIPCHandlers(services: Services) {
       }
       
       return { success: true, data: result };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch {
+      const failure = 'Google Sheets connection settings could not be updated.';
+      logger.warn(failure);
+      return { success: false, error: failure };
     }
   }));
   
@@ -374,15 +380,24 @@ export function registerIPCHandlers(services: Services) {
       properties: ['openFile']
     });
     if (res.canceled || !res.filePaths[0]) throw new Error('Import canceled');
-    const payload = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
-    if (payload.googleSheets) {
-      const { credentialJsonPath, spreadsheetId } = payload.googleSheets;
-      const destination = await services.googleSheetsService.verifyConfigurationDestination(credentialJsonPath, spreadsheetId);
-      services.sqliteService.assertPendingDestination(destination);
+    let failure = 'Configuration import could not be read.';
+    try {
+      const payload = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
+      if (payload.googleSheets) {
+        failure = 'Imported export destination could not be verified.';
+        const { credentialJsonPath, spreadsheetId } = payload.googleSheets;
+        const destination = await services.googleSheetsService.verifyConfigurationDestination(credentialJsonPath, spreadsheetId);
+        failure = 'Imported export destination is blocked by pending work.';
+        services.sqliteService.assertPendingDestination(destination);
+      }
+      failure = 'Configuration import persistence failed.';
+      if (payload.appConfig) await services.configManager.saveAppConfig(payload.appConfig);
+      if (payload.filterProfiles) await services.configManager.saveFilterProfiles(payload.filterProfiles);
+      if (payload.googleSheets) await services.configManager.saveGoogleSheetsConfig(payload.googleSheets);
+    } catch {
+      logger.warn(failure);
+      throw new Error(failure);
     }
-    if (payload.appConfig)     await services.configManager.saveAppConfig(payload.appConfig);
-    if (payload.filterProfiles) await services.configManager.saveFilterProfiles(payload.filterProfiles);
-    if (payload.googleSheets)  await services.configManager.saveGoogleSheetsConfig(payload.googleSheets);
     return { imported: true };
   })));
 

@@ -1,0 +1,110 @@
+diff --git a/src/main/services/google-sheets-service.ts b/src/main/services/google-sheets-service.ts
+index eb9d681..51e797f 100644
+--- a/src/main/services/google-sheets-service.ts
++++ b/src/main/services/google-sheets-service.ts
+@@ -107,13 +107,14 @@ export class GoogleSheetsService {
+     
+     const destPath = this.appDirManager.getCredentialFilePath();
+     fs.copyFileSync(sourcePath, destPath);
+-    getLogger().info(`Credential copied to: ${destPath}`);
++    getLogger().info('Credential copied');
+     
+     return destPath;
+   }
+   
+   async testConnection(credentialPath: string, spreadsheetId: string, checkDestination?: (destination: ExportDestination) => void): Promise<ConnectionTestResult> {
+     const logger = getLogger();
++    let failure = 'Credential could not be read or authenticated.';
+     
+     try {
+       logger.info('Testing Google Sheets connection...');
+@@ -143,28 +144,19 @@ export class GoogleSheetsService {
+       const authClient = await auth.getClient();
+       const sheets = google.sheets({ version: 'v4', auth: authClient as any });
+       
+-      let spreadsheet;
+-      try {
+-        spreadsheet = await sheets.spreadsheets.get({ spreadsheetId });
+-      } catch (error: any) {
+-        if (error.code === 404) throw new Error('Spreadsheet not found.');
+-        if (error.code === 403) throw new Error(`Permission denied. Share with: ${serviceAccountEmail}`);
+-        throw error;
+-      }
+-      
++      failure = 'Export destination metadata could not be verified.';
++      const spreadsheet = await sheets.spreadsheets.get({ spreadsheetId });
++      const destination = discoverDestination(spreadsheetId, spreadsheet.data);
+       const spreadsheetTitle = spreadsheet.data.properties?.title || 'Unknown';
+-      const worksheets = spreadsheet.data.sheets || [];
+-      const masterWorksheet = worksheets.find((s: any) => s.properties?.title === WORKSHEET_NAME);
+-      
+-      if (!masterWorksheet) {
+-        const available = worksheets.map((s: any) => s.properties?.title).filter(Boolean).join(', ');
+-        throw new Error(`Worksheet "MASTER" not found. Available: ${available || 'none'}`);
++      if (checkDestination) {
++        failure = 'Export destination is blocked by pending work.';
++        checkDestination(destination);
+       }
+-      
+-      if (checkDestination) checkDestination(discoverDestination(spreadsheetId, spreadsheet.data));
++      failure = 'Export worksheet headers could not be validated.';
+       const headerValidation = await this.validateHeaders(sheets, spreadsheetId);
+       
+       if (headerValidation.empty) {
++        failure = 'Export worksheet header initialization failed.';
+         await this.initializeHeaders(sheets, spreadsheetId);
+         return {
+           success: true, serviceAccountEmail, spreadsheetTitle,
+@@ -187,9 +179,9 @@ export class GoogleSheetsService {
+         headersInitialized: false
+       };
+       
+-    } catch (error: any) {
+-      logger.error('Connection test failed', error);
+-      return { success: false, message: error.message || 'Unknown error', error: error.message };
++    } catch {
++      logger.error(failure);
++      return { success: false, message: failure, error: failure };
+     }
+   }
+   
+@@ -212,7 +204,7 @@ export class GoogleSheetsService {
+         const actual = headers[i]?.trim() || '';
+         if (actual !== exp) {
+           const col = String.fromCharCode(66 + i);
+-          errors.push(`Column ${col}: Expected "${exp}", found "${actual || '(empty)'}"`);
++          errors.push(`Column ${col}: Expected "${exp}"`);
+         }
+       });
+       
+@@ -221,8 +213,8 @@ export class GoogleSheetsService {
+       }
+       
+       return { valid: true, empty: false, message: 'Headers valid' };
+-    } catch (error: any) {
+-      return { valid: false, empty: false, message: `Failed: ${error.message}` };
++    } catch {
++      return { valid: false, empty: false, message: 'Export worksheet header read failed.' };
+     }
+   }
+   
+@@ -247,7 +239,7 @@ export class GoogleSheetsService {
+       scopes: ['https://www.googleapis.com/auth/spreadsheets']
+     });
+     
+-    const authClient = await auth.getClient();
++    const authClient = await auth.getClient().catch(() => { throw new DestinationAdmissionError('Export client connection failed'); });
+     this.sheetsClient = google.sheets({ version: 'v4', auth: authClient as any });
+     this.currentConfig = { ...config };
+     this.verifiedDestination = undefined;
+@@ -324,8 +316,8 @@ export class GoogleSheetsService {
+         }
+       }
+       return null;
+-    } catch (error: any) {
+-      getLogger().warn(`Failed to read latest KEY_ID from Sheets: ${error?.message || error}`);
++    } catch {
++      getLogger().warn('Failed to read latest KEY_ID from Sheets');
+       return null;
+     }
+   }

@@ -6,7 +6,7 @@ const Database = require('better-sqlite3');
 const { current, exercise, csv } = require('../../verify-page-performance');
 const { discoverDestination } = require(path.join(current, 'services/export-destination'));
 const { SQLiteService } = require(path.join(current, 'services/sqlite-service'));
-const { hasLifecycleException, verifyLifecycleCandidate, approved } = require('./integrity');
+const { hasLifecycleException, verifyLifecycleCandidate, approved } = require('../p2a-t02-r2/integrity');
 const { reviewed } = require('../p1-t01-r2/integrity');
 const { services } = require('../p1-t04/validation');
 
@@ -325,3 +325,7 @@ module.exports = async (temporary, baseline) => {
   await preUpdateMutation(temporary);
   await transport(temporary, baseline);
 };
+
+module.exports.v1 = v1;
+module.exports.make = make;
+module.exports.project = project;

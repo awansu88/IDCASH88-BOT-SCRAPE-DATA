@@ -1,0 +1,92 @@
+Command — timeout 120s xvfb-run -a node scripts/verify-sensitive-logging.js
+
+Exit 0 | Wall seconds 24
+
+Command — timeout 100s xvfb-run -a env ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/verify-cycle-performance.js
+
+PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected
+PASS lifecycle integrity: write admission, ambiguous HOLD, awaited append and EXIT settlement mutations rejected
+PASS R2 coordinator integrity: duplicate START, stale ownership, exclusive EXIT and HOLD mutations rejected
+PASS cycle activation: fast (eight combinations)
+PASS cycle activation: auto-two-worker-reuse (eight combinations)
+PASS cycle activation: legacy-single (eight combinations)
+PASS cycle activation: empty (eight combinations)
+PASS cycle activation: unavailable (eight combinations)
+PASS cycle activation: session-pause (eight combinations)
+PASS cycle activation: retry-backoff (eight combinations)
+PASS cycle activation: cooperative-stop (eight combinations)
+PASS cycle system: CPU normalization, memory, event-loop units, percentiles, overlap, insufficient samples and cleanup
+PASS cycle restart: fresh run IDs, matching stream attribution, startup outside a cycle
+PASS cycle sink: saturation, serializer, rotation, partial in-flight write, idempotent discard and business/system fault isolation
+PASS histogram fault: construction
+PASS histogram fault: reset
+PASS histogram fault: enable-before
+PASS histogram fault: enable-after
+PASS histogram fault: read
+PASS histogram fault: percentile
+PASS histogram fault: disable-once
+PASS histogram fault: disable-always
+PASS histogram overlap, close, repeated close, late completion and OFF activation
+PASS observation accounting isolates export and nested cycle ID faults
+PASS combined pressure: 768 queued records, independent discard and quiescent conservation
+PASS original business failure survives concurrent histogram cleanup failure
+PASS R2 identity: run
+PASS R2 identity: cycle
+PASS R2 identity: page-profile
+PASS R2 identity: page
+PASS R2 identity: export
+PASS R2 identity: worker
+PASS R2 identity: cycle-record
+PASS R2 identity: fallback-profile
+PASS R2 identity: fallback-page
+PASS R2 identity: poll observation
+PASS R2 BATCHED association prefix and exactly-once drop after flush scheduling failure
+PASS R2 BATCHED completion, saturation, serialization, rotation, partial append and interrupted business parity
+PASS R2 pressure: 768 queued and 768 in-flight, independent discard, partial append and late completion
+PASS lifecycle: startup, duplicate START/STOP, canceled startup, restart gate and polling cancellation
+PASS lifecycle: FIFO STOP and insertion write boundary
+PASS lifecycle: FIFO STOP and confirmed write boundary
+PASS lifecycle: FIFO STOP and ambiguous write boundary
+PASS lifecycle: FIFO STOP and exit write boundary
+PASS lifecycle: stopped acquisition joins and stale callbacks cannot acquire or publish
+PASS lifecycle: STOP cancels existing retry backoff
+PASS lifecycle: startup recovery joins and offline STOP leaves durable pending work
+PASS lifecycle: LEGACY preparation suppresses Search and scan after STOP
+PASS lifecycle: bounded timeout HOLD, retained ownership and settled EXIT
+PASS lifecycle: real PER_PAGE and BATCHED STOP boundaries preserve finalization with diagnostic failure
+PASS R2 settlement: unexpected worker rejection joins peer and preserves primary error despite late rejection
+PASS R2 behavioral mutation: fail-fast barrier is rejected by peer ownership assertion
+PASS R2 settlement: acknowledged or existing remote update and failed EXPORT_STATUS
+PASS R2 settlement: acknowledged or existing remote update and failed RESUME_MARKER
+PASS R2 settlement: acknowledged or existing remote update and failed RESUME_MARKER after deadline
+PASS R2 settlement: acknowledged or existing remote update and failed REMOTE_MATCH_FINALIZATION
+PASS R2 settlement: clean exclusive EXIT rejection, atomic restart, competing STOP/EXIT and relaunch failure
+PASS R2 settlement: restart joins issued update and gated local finalization before relaunch
+PASS integrated parity and attribution fast-per-page (eight states)
+PASS integrated parity and attribution auto-batched (eight states)
+PASS integrated parity and attribution legacy-batched (eight states)
+PASS integrated parity and attribution interrupted (eight states)
+PASS T02 mutations: unbound atomic claim, duplicate rebind, mixed selection, unchecked migration, pre-update verification and production-scope bypass rejected
+PASS T02 migration: fresh/legacy/mixed, transactional rollback, partial rejection, reopen, immutability, assignment, atomic claims, global duplicates and scoped markers
+PASS T02 startup: verified header contract, while unbound pending prevents marker/recovery reads
+PASS T02 lifetime: exclusive switch rejected during update, scoped STOP settlement, late replacement and concurrent diagnostic failure
+PASS T02 configuration IPC: unbound and mismatched switches denied, same identity allowed, settled switch allowed, active and HOLD denied
+PASS T02 behavioral mutation: removed pre-update metadata check fails the zero-update assertion
+PASS T02 destination: matched projection and eight activation modes, 6 extra metadata reads for two updates
+PASS T02 destination rejection: pre-reconciliation replacement
+PASS T02 destination rejection: pre-update replacement
+PASS T02 destination rejection: renamed
+PASS T02 destination rejection: spreadsheet mismatch
+PASS T02 destination rejection: metadata outage
+PASS T02 R2 static mutations: provenance, coordinator admission, schema metadata and raw external error bypass rejected
+PASS T02 R2 provenance: structural copies rejected before SQL, verified zero accepted, duplicate preserves original binding
+PASS T02 R2 behavioral mutation: shape-only claim writes fabricated identity and fails the provenance assertion
+PASS T02 R2 schema: malformed version/state/transaction shapes, global UNIQUE alternatives, trigger substitution and persisted invalid bindings fail closed and reopen unchanged
+PASS T02 R2 production START: fast-per-page in all eight flag combinations
+PASS T02 R2 production START: auto-batched in all eight flag combinations
+PASS T02 R2 production START: legacy-batched in all eight flag combinations
+PASS T02 R2 production START: interrupted in all eight flag combinations
+PASS T02 R2 strict recovery: reopened bound pending, STOP during metadata/read/pre-update, ambiguity and status/marker/remote-match HOLD
+PASS T02 R2 actual save/test/import IPC: metadata then pending guard, denied header writes, accepted repeat, active and HOLD rejection
+PASS T02 R2 sensitive sentinel: real logger files, renderer subscription records and failed IPC replies
+Exit 0 | Wall seconds 4

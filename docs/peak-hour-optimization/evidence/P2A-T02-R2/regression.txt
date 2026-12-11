@@ -1,0 +1,169 @@
+Command — timeout 300s xvfb-run -a npm test
+
+test:release-readiness: PASS (exit 0)
+test:read-only: PASS (exit 0)
+test:historical: PASS (exit 0)
+test:phase0: PASS (exit 0)
+test:phase0:sqlite: PASS (exit 0)
+test:phase1:recovery: PASS (exit 0)
+test:phase1:sqlite: PASS (exit 0)
+test:phase2:source: PASS (exit 0)
+test:phase3:filter-resolution: PASS (exit 0)
+test:adaptive-deposit:sqlite: PASS (exit 0)
+PASS formal gate negatives: missing configuration, invalid checkout, wrong provenance, missing modules and deliberate parity mismatch
+PASS mutation: parser date validation (unchanged Phase 5 / 13H hash)
+PASS mutation: pagination termination
+PASS mutation: fingerprint and SQLite deduplication
+PASS mutation: awaited page callback
+PASS mutation: PER_PAGE trigger
+PASS mutation: HTTP failure classification
+PASS mutation: raw request URL in log
+PASS mutation: unrelated statement carrying a diagnostics name
+PASS mutation: modified instrumentation hunk
+PASS mutation: missing instrumentation hunk
+PASS mutations: unauthorized or unavailable history, and missing, malformed or modified static artifact
+PASS parity: fast-per-page (OFF / ON)
+PASS parity: fast-batched-nonmonotonic (OFF / ON)
+PASS parity: legacy-per-page (OFF / ON)
+PASS parity: legacy-batched-unsafe (OFF / ON)
+PASS parity: auto-session (OFF / ON)
+PASS parity: fast-duplicates (OFF / ON)
+PASS parity: initial-sync-duplicates (OFF / ON)
+PASS parity: request-failure (OFF / ON)
+PASS parity: body-failure (OFF / ON)
+PASS parity: sqlite-failure (OFF / ON)
+PASS parity: callback-failure (OFF / ON)
+PASS parity: cooperative-stop (OFF / ON)
+PASS parity: trusted-empty (OFF / ON)
+PASS accounting: persisted, queued, oversized, stopped, idempotent discard, uncertain append, rotation and in-flight shutdown
+PASS sink: correlation, CSV, saturation, byte limit, rotations, discard, observation/serialization/filesystem faults and original SQLite error
+test:page-performance: PASS (exit 0)
+PASS export integrity: 5 mutations rejected (payload, marker, await, API failure category, trigger)
+PASS export activation: fast-per-page (four combinations)
+PASS export activation: batched (four combinations)
+PASS export activation: batch-threshold (four combinations)
+PASS export activation: startup-recovery (four combinations)
+PASS export activation: remote-match (four combinations)
+PASS export activation: read-failure (four combinations)
+PASS export activation: write-failure (four combinations)
+PASS export activation: ambiguous-write (four combinations)
+PASS export activation: finalization-failure (four combinations)
+PASS export activation: pending-business-exception (four combinations)
+PASS export sink: saturation, discard, failed serializer, size limit, append and rotation failure, partial/in-flight writes, and business error isolation
+test:export-performance: PASS (exit 0)
+PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected
+PASS lifecycle integrity: write admission, ambiguous HOLD, awaited append and EXIT settlement mutations rejected
+PASS R2 coordinator integrity: duplicate START, stale ownership, exclusive EXIT and HOLD mutations rejected
+PASS cycle activation: fast (eight combinations)
+PASS cycle activation: auto-two-worker-reuse (eight combinations)
+PASS cycle activation: legacy-single (eight combinations)
+PASS cycle activation: empty (eight combinations)
+PASS cycle activation: unavailable (eight combinations)
+PASS cycle activation: session-pause (eight combinations)
+PASS cycle activation: retry-backoff (eight combinations)
+PASS cycle activation: cooperative-stop (eight combinations)
+PASS cycle system: CPU normalization, memory, event-loop units, percentiles, overlap, insufficient samples and cleanup
+PASS cycle restart: fresh run IDs, matching stream attribution, startup outside a cycle
+PASS cycle sink: saturation, serializer, rotation, partial in-flight write, idempotent discard and business/system fault isolation
+PASS histogram fault: construction
+PASS histogram fault: reset
+PASS histogram fault: enable-before
+PASS histogram fault: enable-after
+PASS histogram fault: read
+PASS histogram fault: percentile
+PASS histogram fault: disable-once
+PASS histogram fault: disable-always
+PASS histogram overlap, close, repeated close, late completion and OFF activation
+PASS observation accounting isolates export and nested cycle ID faults
+PASS combined pressure: 768 queued records, independent discard and quiescent conservation
+PASS original business failure survives concurrent histogram cleanup failure
+PASS R2 identity: run
+PASS R2 identity: cycle
+PASS R2 identity: page-profile
+PASS R2 identity: page
+PASS R2 identity: export
+PASS R2 identity: worker
+PASS R2 identity: cycle-record
+PASS R2 identity: fallback-profile
+PASS R2 identity: fallback-page
+PASS R2 identity: poll observation
+PASS R2 BATCHED association prefix and exactly-once drop after flush scheduling failure
+PASS R2 BATCHED completion, saturation, serialization, rotation, partial append and interrupted business parity
+PASS R2 pressure: 768 queued and 768 in-flight, independent discard, partial append and late completion
+PASS lifecycle: startup, duplicate START/STOP, canceled startup, restart gate and polling cancellation
+PASS lifecycle: FIFO STOP and insertion write boundary
+PASS lifecycle: FIFO STOP and confirmed write boundary
+PASS lifecycle: FIFO STOP and ambiguous write boundary
+PASS lifecycle: FIFO STOP and exit write boundary
+PASS lifecycle: stopped acquisition joins and stale callbacks cannot acquire or publish
+PASS lifecycle: STOP cancels existing retry backoff
+PASS lifecycle: startup recovery joins and offline STOP leaves durable pending work
+PASS lifecycle: LEGACY preparation suppresses Search and scan after STOP
+PASS lifecycle: bounded timeout HOLD, retained ownership and settled EXIT
+PASS lifecycle: real PER_PAGE and BATCHED STOP boundaries preserve finalization with diagnostic failure
+PASS R2 settlement: unexpected worker rejection joins peer and preserves primary error despite late rejection
+PASS R2 behavioral mutation: fail-fast barrier is rejected by peer ownership assertion
+PASS R2 settlement: acknowledged or existing remote update and failed EXPORT_STATUS
+PASS R2 settlement: acknowledged or existing remote update and failed RESUME_MARKER
+PASS R2 settlement: acknowledged or existing remote update and failed RESUME_MARKER after deadline
+PASS R2 settlement: acknowledged or existing remote update and failed REMOTE_MATCH_FINALIZATION
+PASS R2 settlement: clean exclusive EXIT rejection, atomic restart, competing STOP/EXIT and relaunch failure
+PASS R2 settlement: restart joins issued update and gated local finalization before relaunch
+PASS integrated parity and attribution fast-per-page (eight states)
+PASS integrated parity and attribution auto-batched (eight states)
+PASS integrated parity and attribution legacy-batched (eight states)
+PASS integrated parity and attribution interrupted (eight states)
+PASS T02 mutations: unbound atomic claim, duplicate rebind, mixed selection, unchecked migration, pre-update verification and production-scope bypass rejected
+PASS T02 migration: fresh/legacy/mixed, transactional rollback, partial rejection, reopen, immutability, assignment, atomic claims, global duplicates and scoped markers
+PASS T02 startup: verified header contract, while unbound pending prevents marker/recovery reads
+PASS T02 lifetime: exclusive switch rejected during update, scoped STOP settlement, late replacement and concurrent diagnostic failure
+PASS T02 configuration IPC: unbound and mismatched switches denied, same identity allowed, settled switch allowed, active and HOLD denied
+PASS T02 behavioral mutation: removed pre-update metadata check fails the zero-update assertion
+PASS T02 destination: matched projection and eight activation modes, 6 extra metadata reads for two updates
+PASS T02 destination rejection: pre-reconciliation replacement
+PASS T02 destination rejection: pre-update replacement
+PASS T02 destination rejection: renamed
+PASS T02 destination rejection: spreadsheet mismatch
+PASS T02 destination rejection: metadata outage
+PASS T02 R2 static mutations: provenance, coordinator admission, schema metadata and raw external error bypass rejected
+PASS T02 R2 provenance: structural copies rejected before SQL, verified zero accepted, duplicate preserves original binding
+PASS T02 R2 behavioral mutation: shape-only claim writes fabricated identity and fails the provenance assertion
+PASS T02 R2 schema: malformed version/state/transaction shapes, global UNIQUE alternatives, trigger substitution and persisted invalid bindings fail closed and reopen unchanged
+PASS T02 R2 production START: fast-per-page in all eight flag combinations
+T02 R2 METADATA fast-per-page [{"bits":0,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":1,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":2,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":3,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":4,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":5,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":6,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]},{"bits":7,"reads":15,"atBusinessTraceIndexes":[0,2,4,17,20,24,34,40,44,60,66,70,80,86,90]}]
+PASS T02 R2 production START: auto-batched in all eight flag combinations
+T02 R2 METADATA auto-batched [{"bits":0,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":1,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":2,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":3,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":4,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":5,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":6,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]},{"bits":7,"reads":5,"atBusinessTraceIndexes":[0,2,4,49,52]}]
+PASS T02 R2 production START: legacy-batched in all eight flag combinations
+T02 R2 METADATA legacy-batched [{"bits":0,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":1,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":2,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":3,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":4,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":5,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":6,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]},{"bits":7,"reads":5,"atBusinessTraceIndexes":[0,2,4,32,35]}]
+PASS T02 R2 production START: interrupted in all eight flag combinations
+T02 R2 METADATA interrupted [{"bits":0,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":1,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":2,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":3,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":4,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":5,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":6,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]},{"bits":7,"reads":9,"atBusinessTraceIndexes":[0,2,4,12,15,25,28,41,44]}]
+P2A-T02 R2 STRICT START CASES COMPLETED
+PASS T02 R2 strict recovery: reopened bound pending, STOP during metadata/read/pre-update, ambiguity and status/marker/remote-match HOLD
+PASS T02 R2 actual save/test/import IPC: metadata then pending guard, denied header writes, accepted repeat, active and HOLD rejection
+PASS T02 R2 sensitive sentinel: real logger files, renderer subscription records and failed IPC replies
+P2A-T02 R2 REQUIRED HARDENING CASES COMPLETED
+P2A-T01 REQUIRED CASES COMPLETED
+test:cycle-performance: PASS (exit 0)
+test:logging-redaction: PASS (exit 0)
+test:adaptive-deposit: PASS (exit 0)
+test:deposit-dom: PASS (exit 0)
+test:phase4:html-parser: PASS (exit 0)
+test:phase5:parser-parity: PASS (exit 0)
+PASS lifecycle: FAST STOP and EXIT join the active request and deny subsequent acquisition
+test:phase6:fast-http: PASS (exit 0)
+test:phase7:ingest: PASS (exit 0)
+test:phase7:sqlite: PASS (exit 0)
+test:phase8:export-writer: PASS (exit 0)
+test:phase9:fast-concurrency: PASS (exit 0)
+test:phase10:source-mode: PASS (exit 0)
+test:phase11:performance: PASS (exit 0)
+test:phase12:hardening: PASS (exit 0)
+test:hotfix13a:legacy-payment: PASS (exit 0)
+test:hotfix13b:fast-get-projection: PASS (exit 0)
+test:hotfix13c:export-per-page: PASS (exit 0)
+test:hotfix13d:live-post-pagination: PASS (exit 0)
+test:hotfix13e:navigation-header-parity: PASS (exit 0)
+test:hotfix13f:nested-account-number: PASS (exit 0)
+test:hotfix13g:runtime-session-pause: PASS (exit 0)
+test:hotfix13h:paused-renderer-state: PASS (exit 0)
+Exit 0 | Wall seconds 78
