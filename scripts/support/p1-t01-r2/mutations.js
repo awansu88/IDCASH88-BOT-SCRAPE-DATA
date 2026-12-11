@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { verifyLifecycleCandidate } = require('../p2a-t01-r2/integrity');
+const { verifyLifecycleCandidate } = require('../p2a-t02/integrity');
 const { frozen, reviewed, fast, ingest, hash, historical, verifyCandidate } = require('./integrity');
 
 module.exports = function runMutations(root, temporaryDirectory) {
@@ -14,8 +14,8 @@ module.exports = function runMutations(root, temporaryDirectory) {
     return source.replace(from, to);
   };
   const engineHash = '7c0c61f9c33062a9c4e30e373d34ef09318add6f910adbb467792a458c63e1d7';
-  const verify = (directory, file, reference, source, originalHash) => file === engine
-    ? verifyLifecycleCandidate(directory, file, reference, source, originalHash ?? engineHash)
+  const verify = (directory, file, reference, source, originalHash) => file === engine || file === ingest
+    ? verifyLifecycleCandidate(directory, file, reference, source, file === engine ? originalHash ?? engineHash : originalHash)
     : verifyCandidate(directory, file, reference, source, originalHash);
   const reject = (label, file, reference, source) => {
     assert.throws(() => verify(root, file, reference, source), /Unexpected protected source/);
@@ -30,7 +30,7 @@ module.exports = function runMutations(root, temporaryDirectory) {
   verifyCandidate(root, fast, frozen, read(fast),
     'ac2cf0d7b93e74f995c36c8b2b7726ba2bb82154708dd76f24c613ffc3bca33d');
   verifyCandidate(root, fast, reviewed, read(fast));
-  verifyCandidate(root, ingest, reviewed, read(ingest));
+  verifyLifecycleCandidate(root, ingest, reviewed, read(ingest));
   verify(root, engine, frozen, read(engine), engineHash);
   reject('pagination termination', fast, frozen,
     mutate(read(fast), 'if (!parsed.pagination.hasNext)', 'if (parsed.pagination.hasNext)'));

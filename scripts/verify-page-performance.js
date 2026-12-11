@@ -78,7 +78,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
   const { PageScanner } = require(path.join(dist, 'services/page-scanner'));
   const { RawHttpHtmlParser } = require(path.join(dist, 'sources/raw-http-html-parser'));
   fs.mkdirSync(directory, { recursive: true });
-  const sqlite = new SQLiteService({ getDatabasePath: () => path.join(directory, 'fixture.db') });
+  const sqlite = new SQLiteService({ getDatabasePath: () => path.join(directory, 'fixture.db') }, Boolean(scenario.destinationScope));
   await sqlite.initialize();
   const workloadContext = scenario.workload ? new AsyncLocalStorage() : undefined;
   let workloadCycle = 0;
@@ -87,9 +87,20 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
   let requestedStop;
   const sheets = new GoogleSheetsService({});
   sheets.currentConfig = { spreadsheetId: 'PRIVATE_SHEET_ID' };
-  sheets.sheetsClient = { spreadsheets: { values: {
+  let metadataReads = 0;
+  sheets.sheetsClient = { spreadsheets: {
+    async get() {
+      const options = scenario.destinationScope;
+      const nth = ++metadataReads;
+      if (nth === options?.failMetadataAt) throw privateError;
+      return { data: { spreadsheetId: options?.spreadsheetId ?? 'PRIVATE_SHEET_ID', sheets: [
+        { properties: { title: options?.title ?? 'MASTER', sheetId: nth >= (options?.replaceAt ?? Infinity)
+          || (options?.replaceAfterUpdate && remote.length > 0) ? 42 : 0 } },
+      ] } };
+    }, values: {
     async get(options) {
       trace.push(['sheets-get', options]);
+      if (options.range.endsWith('!B1:E1')) return { data: { values: [['USER ID','AMOUNT','KEY_ID','TIME STAMP']] } };
       const key = options.range.includes('!D');
       if (scenario.workload?.sheetRows !== undefined) return { data: { values: scenario.workload.sheetRows } };
       if (scenario.readFailure && key) throw privateError;
@@ -101,6 +112,7 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       trace.push(['sheets-update', options]);
       if (scenario.writeFailure === 'before') throw privateError;
       remote.push(...options.requestBody.values);
+      if (scenario.destinationScope?.assertExclusive) await assert.rejects(engine.runExclusive(async () => {}), /settled/);
       if (scenario.stopDuringExport) requestedStop ??= engine.stopMonitoring();
       if (scenario.writeFailure === 'ambiguous') throw privateError;
     },
@@ -153,9 +165,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     : scenario.emptyProfiles ? [] : scenario.multiple
     ? [profile, { ...profile, id: 'PRIVATE_PROFILE_TWO', name: 'PRIVATE_SECOND' },
       { ...profile, id: 'PRIVATE_PROFILE_THREE', name: 'PRIVATE_THIRD' }] : [profile];
+  if (scenario.destinationStartup) sheets.connect = async () => {};
   const engine = new MonitoringEngine(session, { getEnabledProfiles: () => profiles },
-    new TransactionValidator(), fingerprint, sqlite, sheets, { loadAppConfig: async () => settings, loadGoogleSheetsConfig: async () => null },
-    undefined, performanceService, exportService, cycleService);
+    new TransactionValidator(), fingerprint, sqlite, sheets, { loadAppConfig: async () => settings, loadGoogleSheetsConfig: async () => scenario.destinationStartup ? sheets.currentConfig : null },
+    undefined, performanceService, exportService, cycleService, Boolean(scenario.destinationScope));
   if (scenario.workload || scenario.multiple || scenario.profileUnavailable || scenario.cycleWorkDelay) {
     const processFilter = engine.processFilter.bind(engine);
     let releaseFirst;
@@ -257,6 +270,11 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     const start = performance.now();
     let failure;
     try {
+      if (scenario.destinationScope && !scenario.destinationStartup) engine.destination = await sheets.verifyDestination();
+      if (scenario.legacyAtStartup) {
+        sqlite.getDb().prepare(`INSERT INTO transactions(transaction_fingerprint,user_id,account_number,amount,
+          process_date,filter_profile) VALUES (?,?,?,?,?,?)`).run('a'.repeat(40), 'synthetic', 'synthetic', 1, 'synthetic', 'synthetic');
+      }
       if (scenario.stopDuringExport) {
         engine.isRunning = false;
         const joined = new Promise((resolve, reject) => {
@@ -312,7 +330,9 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       if (sink.accounting.queued) await sink.flush();
     }
     const flushMs = performance.now() - flushStart;
-    return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(), failure },
+    return { business: { trace, remote, rows: rowState(sqlite), marker: await sqlite.getResumeMarker(engine.destination), failure },
+      metadataReads, bindings: scenario.destinationScope && sqlite.getDb().prepare(
+        'SELECT spreadsheet_id, worksheet_id, worksheet_title, binding_version FROM transactions ORDER BY rowid').all(),
       processingMs, flushMs, during, after: counts(), resource, snapshots };
   } finally {
     sqlite.close();
@@ -648,6 +668,8 @@ if (require.main === module) (async () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'idcash88-p1-r2-'));
   try {
     const lifecycleMode = process.argv.includes('--p2a-t01');
+    const destinationMode = process.argv.includes('--p2a-t02');
+    if (destinationMode) assert(lifecycleMode, 'P2A-T02 requires the complete P2A-T01 gate');
     if (lifecycleMode) {
       assert(process.argv.includes('--require-frozen') && process.argv.includes('--integration'),
         'P2A-T01 requires formal frozen and mandatory integrated validation');
@@ -669,6 +691,12 @@ if (require.main === module) (async () => {
           const phaseOne = buildCheckpoint(process.env.P1_T04_R2_CHECKOUT, temporary, 'T04-R2');
           await integrated(path.join(temporary, 'phase-one-comparison'), baseline, phaseOne);
         }
+        if (destinationMode) {
+          const preceding = buildCheckpoint(process.env.P2A_T01_R2_CHECKOUT, temporary, 'T01-R2');
+          const scoped = path.join(temporary, 'destination-reference');
+          fs.mkdirSync(scoped);
+          await require('./support/p2a-t02/destination-tests')(scoped, preceding);
+        }
         if (process.argv.includes('--r2')) {
           const review = buildCheckpoint(process.env.P1_T04_R1_CHECKOUT, temporary, 'T04-R1');
           await integrated(path.join(temporary, 'r1-comparison'), baseline, review);
@@ -687,6 +715,7 @@ if (require.main === module) (async () => {
         process.stderr.write(safety.stderr ?? '');
         requireCompletion(safety);
         console.log('P2A-T01 SAFETY VALIDATION: SATISFIED');
+        if (destinationMode) console.log('P2A-T02 DESTINATION AND MIGRATION VALIDATION: SATISFIED');
       } else console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {

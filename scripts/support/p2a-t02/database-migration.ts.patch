@@ -1,0 +1,134 @@
+diff --git a/src/main/services/database-migration.ts b/src/main/services/database-migration.ts
+index 764e31b..c9213ea 100644
+--- a/src/main/services/database-migration.ts
++++ b/src/main/services/database-migration.ts
+@@ -7,6 +7,26 @@ interface Migration {
+   up: (db: Database.Database) => void;
+ }
+ 
++const destinationColumns = ['spreadsheet_id', 'worksheet_id', 'worksheet_title', 'binding_version'];
++const completeBinding = (prefix = '') => [
++  `typeof(${prefix}spreadsheet_id) = 'text'`, `length(trim(${prefix}spreadsheet_id)) > 0`,
++  `typeof(${prefix}worksheet_id) = 'integer'`, `${prefix}worksheet_id BETWEEN 0 AND 9007199254740991`,
++  `${prefix}worksheet_title IS 'MASTER'`, `${prefix}binding_version IS 1`,
++].join(' AND ');
++const absentBinding = (prefix = '') => destinationColumns.map(column => `${prefix}${column} IS NULL`).join(' AND ');
++const bindingTriggers = {
++  destination_insert_guard: `CREATE TRIGGER destination_insert_guard BEFORE INSERT ON transactions
++    WHEN NOT ((${absentBinding('NEW.')}) OR (${completeBinding('NEW.')}))
++    BEGIN SELECT RAISE(ABORT, 'Invalid destination binding'); END`,
++  destination_update_guard: `CREATE TRIGGER destination_update_guard BEFORE UPDATE OF ${destinationColumns.join(', ')} ON transactions
++    WHEN NOT (
++      (${destinationColumns.map(column => `NEW.${column} IS OLD.${column}`).join(' AND ')})
++      OR (OLD.export_status = 'pending' AND NEW.export_status = 'pending'
++        AND (${absentBinding('OLD.')}) AND (${completeBinding('NEW.')}))
++    )
++    BEGIN SELECT RAISE(ABORT, 'Destination binding is immutable'); END`,
++};
++
+ export class DatabaseMigration {
+   private migrations: Migration[] = [
+     {
+@@ -46,7 +66,20 @@ export class DatabaseMigration {
+           INSERT OR IGNORE INTO schema_version (version) VALUES (1);
+         `);
+       }
+-    }
++    },
++    {
++      version: 2,
++      name: 'transaction_destination_binding',
++      up: db => {
++        db.exec(`
++          ALTER TABLE transactions ADD COLUMN spreadsheet_id TEXT;
++          ALTER TABLE transactions ADD COLUMN worksheet_id INTEGER;
++          ALTER TABLE transactions ADD COLUMN worksheet_title TEXT;
++          ALTER TABLE transactions ADD COLUMN binding_version INTEGER;
++        `);
++        for (const sql of Object.values(bindingTriggers)) db.exec(sql);
++      },
++    },
+   ];
+   
+   constructor(private db: Database.Database) {}
+@@ -56,35 +89,55 @@ export class DatabaseMigration {
+     const currentVersion = this.getCurrentVersion();
+     logger.info(`Current database version: ${currentVersion}`);
+     
+-    const pendingMigrations = this.migrations.filter(m => m.version > currentVersion);
+-    
+-    if (pendingMigrations.length === 0) {
+-      logger.info('Database is up to date');
+-      return;
+-    }
+-    
+-    for (const migration of pendingMigrations) {
+-      logger.info(`Applying migration ${migration.version}: ${migration.name}`);
+-      
+-      const transaction = this.db.transaction(() => {
++    if (![0, 1, 2].includes(currentVersion)) throw new Error('Unsupported database schema version');
++    if (currentVersion > 0) this.verifySchema(currentVersion);
++    this.db.transaction(() => {
++      for (const migration of this.migrations.filter(item => item.version > currentVersion)) {
+         migration.up(this.db);
+         this.db.prepare('UPDATE schema_version SET version = ?').run(migration.version);
+-      });
+-      
+-      transaction();
+-      logger.info(`Migration ${migration.version} applied`);
++      }
++      this.verifySchema(2);
++    })();
++  }
++
++  private verifySchema(version: number): void {
++    const columns = this.db.pragma('table_info(transactions)') as { name: string; type: string; notnull: number; pk: number }[];
++    const expected = { id: 'INTEGER', transaction_fingerprint: 'TEXT', user_id: 'TEXT',
++      account_number: 'TEXT', amount: 'REAL', process_date: 'TEXT', filter_profile: 'TEXT',
++      export_status: 'TEXT', exported_at: 'TEXT', created_at: 'TEXT' };
++    const indexes = this.db.pragma('index_list(transactions)') as { name: string; unique: number; partial: number }[];
++    const uniqueFingerprint = indexes.some(index => {
++      if (!index.unique || index.partial) return false;
++      const fields = this.db.prepare('SELECT name FROM pragma_index_info(?)').all(index.name) as { name: string }[];
++      return fields.length === 1 && fields[0].name === 'transaction_fingerprint';
++    });
++    const hasTables = ['app_state', 'schema_version'].every(table => this.db.prepare(
++      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table));
++    const legacy = Object.entries(expected).every(([name, type]) => columns.some(column =>
++      column.name === name && column.type.toUpperCase() === type
++      && (name === 'id' ? column.pk === 1 : name === 'exported_at' || column.notnull === 1)));
++    const bindings = destinationColumns.every((name, index) => {
++      const column = columns.find(item => item.name === name);
++      return version === 1 ? !column : column && column.notnull === 0 && column.pk === 0
++        && column.type.toUpperCase() === (index % 2 ? 'INTEGER' : 'TEXT');
++    });
++    if (!hasTables || !legacy || !uniqueFingerprint || !bindings) throw new Error('Unsupported destination migration schema');
++    if (version === 2) {
++      const actual = this.db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?");
++      for (const [name, sql] of Object.entries(bindingTriggers)) {
++        if ((actual.get(name) as { sql: string } | undefined)?.sql !== sql) throw new Error('Missing destination integrity guard');
++      }
++      if (this.db.prepare(`SELECT 1 FROM transactions WHERE NOT ((${absentBinding()}) OR (${completeBinding()})) LIMIT 1`).get()) {
++        throw new Error('Invalid persisted destination binding');
++      }
+     }
+   }
+-  
++
+   private getCurrentVersion(): number {
+-    try {
+-      const result = this.db.prepare(
+-        'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+-      ).get() as { version: number } | undefined;
+-      
+-      return result?.version || 0;
+-    } catch (error) {
+-      return 0;
+-    }
++    const tables = this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
++    if (!tables.length) return 0;
++    const versions = this.db.prepare('SELECT version FROM schema_version').all() as { version: number }[];
++    if (versions.length !== 1 || versions[0].version === 0) throw new Error('Invalid database version metadata');
++    return versions[0].version;
+   }
+ }

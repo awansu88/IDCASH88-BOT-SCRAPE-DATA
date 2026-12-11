@@ -1,0 +1,122 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index 4a4e2a7..a2fcd80 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -1,3 +1,4 @@
++import type { ExportDestination } from './export-destination';
+ import { MonitoringLifecycle, WriteAdmissionClosed } from './monitoring-lifecycle';
+ import { cycleClock, cycleFailure, type CycleMeasurement, type CyclePerformance, type ProfileObservation } from '../diagnostics/cycle-performance';
+ import type { ExportCorrelation, ExportPerformance, ExportTrigger } from '../diagnostics/export-performance';
+@@ -62,6 +63,7 @@ export class MonitoringEngine {
+    * at startMonitoring (Sheets wins on disagreement). Advanced ONLY after
+    * a successful Sheets append + Mark-Exported step.
+    */
++  private destination?: ExportDestination;
+   private resumeMarker: string | null = null;
+   private exportStats: ExportStats = {
+     pendingQueueCount: 0,
+@@ -118,6 +120,7 @@ export class MonitoringEngine {
+     private readonly pagePerformance?: PagePerformance,
+     private readonly exportPerformance?: ExportPerformance,
+     private readonly cyclePerformance?: CyclePerformance,
++    private readonly enforceDestination = false,
+   ) {
+     this.sourceAdapterOverride = sourceAdapter;
+     if (!sourceAdapter) {
+@@ -162,7 +165,7 @@ export class MonitoringEngine {
+     // happens later in startMonitoring() once the Sheets client is
+     // connected — SQLite is only a fast local cache; Sheets is the
+     // production source of truth.
+-    this.resumeMarker = await this.sqliteService.getResumeMarker();
++    this.resumeMarker = this.enforceDestination ? null : await this.sqliteService.getResumeMarker();
+     if (this.resumeMarker) {
+       logger.info('Resume Marker loaded from SQLite');
+     } else {
+@@ -273,6 +276,7 @@ export class MonitoringEngine {
+     if (signal.aborted) {
+       throw new Error('Monitoring startup was stopped');
+     }
++    this.destination = undefined;
+     this.panelUrl = panelUrl;
+     this.isRunning = true;
+     const diagnostics = this.pagePerformance ?? this.exportPerformance ?? this.cyclePerformance;
+@@ -304,6 +308,15 @@ export class MonitoringEngine {
+     // to skip when Sheets is unreachable — the SQLite marker (if any)
+     // remains authoritative until the next successful export syncs it.
+     if (signal.aborted) throw new Error('Monitoring startup was stopped');
++    if (this.enforceDestination) {
++      if (!googleConfig) throw new Error('A verified export destination is required');
++      const verified = await this.googleSheetsService.verifyDestination(undefined, true);
++      if (signal.aborted) throw new Error('Monitoring startup was stopped');
++      this.sqliteService.assertPendingDestination(verified);
++      this.destination = verified;
++      this.resumeMarker = await this.sqliteService.getResumeMarker(verified);
++    }
++    if (signal.aborted) throw new Error('Monitoring startup was stopped');
+     await this.resolveResumeMarker();
+     if (signal.aborted) throw new Error('Monitoring startup was stopped');
+ 
+@@ -339,7 +352,7 @@ export class MonitoringEngine {
+       );
+       return;
+     }
+-    const sheetsKeyId = await this.googleSheetsService.getLatestExportedKeyId();
++    const sheetsKeyId = await this.googleSheetsService.getLatestExportedKeyId(this.destination);
+     let source = 'SQLite';
+     let syncResult = 'IN_SYNC';
+     if (sheetsKeyId && sheetsKeyId !== this.resumeMarker) {
+@@ -348,8 +361,8 @@ export class MonitoringEngine {
+         ? 'RESYNCED (SQLite present → Sheets present)'
+         : 'RESYNCED (SQLite absent → Sheets present)';
+       this.resumeMarker = sheetsKeyId;
+-      await this.sqliteService.saveResumeMarker(sheetsKeyId);
+-    } else if (!sheetsKeyId && this.resumeMarker) {
++      await this.sqliteService.saveResumeMarker(sheetsKeyId, ...(this.destination ? [this.destination] : []));
++    } else if (!sheetsKeyId && this.resumeMarker && !this.enforceDestination) {
+       source = 'Google Sheets';
+       syncResult = 'RESYNCED (SQLite present → Sheets empty) — full scan next cycle';
+       this.resumeMarker = null;
+@@ -357,7 +370,7 @@ export class MonitoringEngine {
+       await this.sqliteService.saveResumeMarker('');
+     } else if (!sheetsKeyId) {
+       source = 'Google Sheets';
+-      syncResult = 'EMPTY (nothing exported yet)';
++      syncResult = this.enforceDestination ? 'REMOTE KEY_ID UNAVAILABLE OR EMPTY' : 'EMPTY (nothing exported yet)';
+     }
+     logger.info(
+       '\n========== RESUME MARKER ==========\n' +
+@@ -886,7 +899,12 @@ export class MonitoringEngine {
+     this.setState('VALIDATING');
+     let result: Awaited<ReturnType<CentralIngestService['ingest']>>;
+     try {
+-      result = timing ? await this.centralIngestService.ingest(raw, filter.name, timing)
++      if (this.enforceDestination && (!this.destination || !this.googleSheetsService.isConnected())) {
++        throw new Error('A verified export destination is required');
++      }
++      if (this.destination) this.googleSheetsService.assertCurrentDestination(this.destination);
++      result = this.destination ? await this.centralIngestService.ingest(raw, filter.name, timing, this.destination)
++        : timing ? await this.centralIngestService.ingest(raw, filter.name, timing)
+         : await this.centralIngestService.ingest(raw, filter.name);
+     } catch (error) {
+       if (timing) observe(() => timing.processingFailed());
+@@ -997,16 +1015,19 @@ export class MonitoringEngine {
+   /** Testable/manual lifecycle hook; all drain requests share one FIFO writer queue. */
+   async recoverPendingExports(options: ExportDrainOptions = {}, trigger: ExportTrigger = 'manual',
+     correlation?: ExportCorrelation): Promise<PendingRecoveryResult> {
++    if (this.enforceDestination && !this.destination) throw new Error('A verified export destination is required');
++    const destination = this.destination;
+     const diagnostics = this.exportPerformance;
+     const metric = diagnostics?.sink.attempt(() => diagnostics.enqueue(trigger, correlation ?? { run: this.performanceRun }));
+     try {
+       return await this.lifecycle.write(async admission => {
+         const result = await this.exportWriterQueue.enqueue({
+           force: options.force,
++          ...(destination && { destination }),
+           batchSize: options.batchSize ?? this.config?.monitoring.batchSize ?? 1000,
+         }, metric, admission);
+         if (result.remaining !== null) this.exportStats.retryQueueCount = result.remaining;
+-        if (result.reconciled > 0) this.resumeMarker = await this.sqliteService.getResumeMarker();
++        if (result.reconciled > 0) this.resumeMarker = await this.sqliteService.getResumeMarker(...(destination ? [destination] : []));
+         return result;
+       });
+     } catch (error) {

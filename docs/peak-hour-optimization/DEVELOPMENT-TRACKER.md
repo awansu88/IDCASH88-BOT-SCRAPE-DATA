@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T01 R2 ONLY |
+| 2A | ACTIVE — P2A-T02 R1 ONLY |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -26,7 +26,9 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-T04 R1 | Historical technical verdict CONDITIONAL PASS. Owner accepted the reviewed correctness evidence and approved the monitoring-engine controlled exception. Final implementation and Phase 1 approval were not granted. |
 | P1-T04 R2 | Historical CONDITIONAL PASS. Owner approved for development and granted qualified Phase 1 completion with an explicit performance exception. |
 | P2A-T01 R1 | Final independent verdict CORRECTION REQUIRED. Final owner approval not granted. Authorized correction baseline only. Five candidate patch digests independently verified, with exception approval pending. |
-| P2A-T01 R2 | Authorized targeted lifecycle settlement hardening. Independent technical review and implementation owner approval pending. |
+| P2A-T01 R2 | Historical final technical verdict CONDITIONAL PASS. Owner approved for development, including five R1 and three R2 exact cumulative exceptions. F14-01 through F14-06 close in the tested scope. Native Electron quit and full durable F14 remain pending. |
+| Retained F14 findings | F14-07 OPEN for T03 and T07. F14-08 accepted documented limitation for T07. F14-09 OPEN for correction and validation before Phase 2A completion. T01 AC-17 remains partial and mandatory at T07. |
+| P2A-T02 R1 | Authorized additive migration and durable destination binding. Independent review and implementation owner approval pending. |
 | Historical deferred acceptance | P1-T01 AC-04, P1-T02 AC-10, P1-T03 AC-11 and AC-13 closed in the tested scope. |
 | Phase 3 performance debt | P1-02 OPEN, P1-21 PARTIAL and P1-T04 AC-28 NOT MET. Mandatory revalidation in Phase 3. Proposed enabled overhead target remains at most 5%. Diagnostics default OFF. |
 | P1-02 | OPEN — R2 matched core all-ON overhead +11.24%, versus +19.17% matched R1. Four of eleven R2 workloads were within 5%. |
@@ -41,7 +43,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
 | P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | P2A-T02, subsequent tasks, P1-T04 R3, merge, release and deployment require separate authorization. |
+| Future work | P2A-T03 and subsequent tasks, P2A-T01 R3, P1-T04 R3, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -158,3 +160,7 @@ The [lifecycle coordinator report](P2A-T01-R1-LIFECYCLE-COORDINATOR.md) records 
 ## P2A-T01 R2
 
 The [R2 report](P2A-T01-R2-LIFECYCLE-SETTLEMENT-HARDENING.md) is the current correction record. R1 artifacts and evidence are historical. P2A-T02 and subsequent tasks, merge, release and deployment remain unauthorized.
+
+## P2A-T02 R1
+
+The [destination-binding report](P2A-T02-R1-DURABLE-DESTINATION-BINDING.md) records the transactional migration, legacy assignment policy, scoped recovery and recognized A1 worksheet-identity race. No production migration or assignment was performed.

@@ -1,0 +1,40 @@
+diff --git a/src/main/ipc-handlers.ts b/src/main/ipc-handlers.ts
+index 4130e84..11ae520 100644
+--- a/src/main/ipc-handlers.ts
++++ b/src/main/ipc-handlers.ts
+@@ -128,6 +128,8 @@ export function registerIPCHandlers(services: Services) {
+   
+   ipcMain.handle('google:save-config', exclusive(async (_, sourceCredPath: string, spreadsheetId: string) => {
+     try {
++      const destination = await services.googleSheetsService.verifyConfigurationDestination(sourceCredPath, spreadsheetId);
++      services.sqliteService.assertPendingDestination(destination);
+       const credPath = await services.googleSheetsService.saveCredentialFile(sourceCredPath);
+       
+       const config = {
+@@ -152,11 +154,12 @@ export function registerIPCHandlers(services: Services) {
+   
+   ipcMain.handle('google:test-connection', exclusive(async (_, credPath: string, spreadsheetId: string) => {
+     try {
+-      const result = await services.googleSheetsService.testConnection(credPath, spreadsheetId);
++      const result = await services.googleSheetsService.testConnection(credPath, spreadsheetId,
++        destination => services.sqliteService.assertPendingDestination(destination));
+       
+       if (result.success) {
+         const config = await services.configManager.loadGoogleSheetsConfig();
+-        if (config) {
++        if (config?.spreadsheetId === spreadsheetId) {
+           config.isConnected = true;
+           config.headersValidated = true;
+           config.spreadsheetTitle = result.spreadsheetTitle || null;
+@@ -372,6 +375,11 @@ export function registerIPCHandlers(services: Services) {
+     });
+     if (res.canceled || !res.filePaths[0]) throw new Error('Import canceled');
+     const payload = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
++    if (payload.googleSheets) {
++      const { credentialJsonPath, spreadsheetId } = payload.googleSheets;
++      const destination = await services.googleSheetsService.verifyConfigurationDestination(credentialJsonPath, spreadsheetId);
++      services.sqliteService.assertPendingDestination(destination);
++    }
+     if (payload.appConfig)     await services.configManager.saveAppConfig(payload.appConfig);
+     if (payload.filterProfiles) await services.configManager.saveFilterProfiles(payload.filterProfiles);
+     if (payload.googleSheets)  await services.configManager.saveGoogleSheetsConfig(payload.googleSheets);

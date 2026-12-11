@@ -1,3 +1,4 @@
+import type { ExportDestination } from './export-destination';
 import { RawTransaction, Transaction } from '../../types/transaction';
 import { FingerprintGenerator } from './fingerprint-generator';
 import { SQLiteService } from './sqlite-service';
@@ -20,7 +21,7 @@ export class CentralIngestService {
     private sqliteService: SQLiteService,
   ) {}
 
-  async ingest(raw: RawTransaction, filterProfileName: string, timing?: PageMeasurement): Promise<CentralIngestResult> {
+  async ingest(raw: RawTransaction, filterProfileName: string, timing?: PageMeasurement, destination?: ExportDestination): Promise<CentralIngestResult> {
     const validation = this.validator.validate(raw);
     if (!validation.valid) {
       return { status: 'REJECTED', errors: validation.errors };
@@ -39,7 +40,7 @@ export class CentralIngestService {
 
     const sqliteStarted = startSpan(timing);
     let claimed: boolean;
-    try { claimed = await this.sqliteService.claimTransaction(transaction); }
+    try { claimed = await (destination ? this.sqliteService.claimTransaction(transaction, destination) : this.sqliteService.claimTransaction(transaction)); }
     finally { endSpan(timing, 'sqlite', sqliteStarted); }
     return claimed
       ? { status: 'ACCEPTED', fingerprint, transaction }

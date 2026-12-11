@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { frozen, reviewed } = require('./support/p1-t01-r2/integrity');
-const { verifyLifecycleCandidate, verifyCoordinator } = require('./support/p2a-t01-r2/integrity');
+const { verifyLifecycleCandidate, verifyCoordinator } = require('./support/p2a-t02/integrity');
 const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
 
 (async () => {
@@ -26,17 +26,17 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
     ]) {
       assert(actual.includes(from));
       assert.throws(() => verifyLifecycleCandidate(root, file, frozen, actual.replace(from, to), hash),
-        /Unexpected protected source outside the exact P2A-T01(?: R2)? candidate/);
+        /Unexpected protected source outside the exact P2A-T0(?:1(?: R2)?|2) candidate/);
     }
-    assert.throws(() => verifyLifecycleCandidate(root, 'src/main/index.ts', frozen, '', hash), /Unregistered/);
+    assert.throws(() => verifyLifecycleCandidate(root, 'src/main/tray-manager.ts', frozen, '', hash), /Unregistered/);
     console.log('PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected');
     for (const [file, reference, from, to] of [
       ['services/google-sheets-service.ts', reviewed, 'admission?.check();', 'void admission;'],
       ['sources/legacy-browser-source-adapter.ts', 'd897b98f5f4d6633b32e148e65186a0669bacc05',
         'if (request.shouldStop()) return stopped();', 'if (false) return stopped();'],
       ['services/google-sheets-service.ts', reviewed, 'admission?.unresolved();', 'void admission;'],
-      ['services/pending-export-recovery.ts', reviewed, 'await this.googleSheetsService.appendTransactions(missing, admission);',
-        'void this.googleSheetsService.appendTransactions(missing, admission);'],
+      ['services/pending-export-recovery.ts', reviewed, 'await this.googleSheetsService.appendTransactions(missing, admission, destination);',
+        'void this.googleSheetsService.appendTransactions(missing, admission, destination);'],
       ['ipc-handlers.ts', 'd897b98f5f4d6633b32e148e65186a0669bacc05', 'await services.monitoringEngine.restartMonitoring(() => {',
         'void services.monitoringEngine.restartMonitoring(() => {'],
     ]) {
@@ -44,7 +44,7 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
       const source = fs.readFileSync(path.join(root, protectedFile), 'utf8');
       assert(source.includes(from));
       assert.throws(() => verifyLifecycleCandidate(root, protectedFile, reference, source.replace(from, to)),
-        /Unexpected protected source outside the exact P2A-T01(?: R2)? candidate/);
+        /Unexpected protected source outside the exact P2A-T0(?:1(?: R2)?|2) candidate/);
     }
     console.log('PASS lifecycle integrity: write admission, ambiguous HOLD, awaited append and EXIT settlement mutations rejected');
     const coordinator = fs.readFileSync(path.join(root, 'src/main/services/monitoring-lifecycle.ts'), 'utf8');
@@ -66,6 +66,9 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
     await require("./support/p2a-t01/lifecycle-tests")(temporary);
     await require("./support/p2a-t01-r2/settlement-tests")();
     await require("./support/p1-t04/validation").integrated(temporary);
+    const destination = path.join(temporary, 'destination');
+    fs.mkdirSync(destination);
+    await require('./support/p2a-t02/destination-tests')(destination);
     console.log(require('./support/p2a-t01-r2/formal-gate').completion);
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

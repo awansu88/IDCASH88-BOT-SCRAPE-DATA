@@ -2,14 +2,14 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { frozen, reviewed } = require('../p1-t01-r2/integrity');
-const { verifyLifecycleCandidate } = require('../p2a-t01-r2/integrity');
+const { verifyLifecycleCandidate } = require('../p2a-t02/integrity');
 
 module.exports = function mutations(root) {
   const services = 'src/main/services/';
   for (const [name, reference, before, after] of [
     ['google-sheets-service', reviewed, "valueInputOption: 'USER_ENTERED'", "valueInputOption: 'RAW'"],
-    ['pending-export-recovery', reviewed, "this.sqliteService.saveResumeMarker(marker)", "this.sqliteService.saveResumeMarker('WRONG')"],
-    ['pending-export-recovery', reviewed, 'await this.googleSheetsService.appendTransactions(missing, admission);', 'void this.googleSheetsService.appendTransactions(missing, admission);'],
+    ['pending-export-recovery', reviewed, "this.sqliteService.saveResumeMarker(marker, ...(destination ? [destination] : []))", "this.sqliteService.saveResumeMarker('WRONG', ...(destination ? [destination] : []))"],
+    ['pending-export-recovery', reviewed, 'await this.googleSheetsService.appendTransactions(missing, admission, destination);', 'void this.googleSheetsService.appendTransactions(missing, admission, destination);'],
     ['google-sheets-service', reviewed, 'metric.failed(\'write\')', 'metric.failed(\'key\')'],
     ['monitoring-engine', frozen, "'per_page', trigger", "'batch_end', trigger"],
   ]) {
@@ -20,7 +20,7 @@ module.exports = function mutations(root) {
     const verify = verifyLifecycleCandidate;
     verify(root, file, reference, actual, expected);
     assert.throws(() => verify(root, file, reference, actual.replace(before, after), expected),
-      /Unexpected protected source outside the exact P2A-T01(?: R2)? candidate/);
+      /Unexpected protected source outside the exact P2A-T0(?:1(?: R2)?|2) candidate/);
   }
   console.log('PASS export integrity: 5 mutations rejected (payload, marker, await, API failure category, trigger)');
 };

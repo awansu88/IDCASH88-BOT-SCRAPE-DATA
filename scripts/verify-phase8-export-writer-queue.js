@@ -146,7 +146,7 @@ const deferred = () => {
     path.relative(ROOT, file).split(path.sep).join('/')
   );
   assert.deepEqual(relativeAppendCallers, ['src/main/services/pending-export-recovery.ts']);
-  assert.match(recoverySource, /googleSheetsService\.appendTransactions\(missing, admission\)/);
+  assert.match(recoverySource, /googleSheetsService\.appendTransactions\(missing, admission, destination\)/);
 
   // S-V: Phase 10 owns one Legacy source and activates the Phase 9 pool via cycle selection.
   assert.match(engineSource, /new LegacyBrowserSourceAdapter\(playwrightService\)/);

@@ -1,3 +1,4 @@
+import { assertDestination, assertVerifiedDestination, type ExportDestination } from './export-destination';
 import Database from 'better-sqlite3';
 import { Transaction } from '../../types/transaction';
 import { AppDirectoryManager } from './app-directory-manager';
@@ -10,7 +11,7 @@ export class SQLiteService {
   private claimTransactionStatement: Database.Statement | null = null;
   private pendingExportCountStatement: Database.Statement | null = null;
   
-  constructor(private appDirManager: AppDirectoryManager) {}
+  constructor(private appDirManager: AppDirectoryManager, private readonly requireDestination = false) {}
   
   async initialize(): Promise<void> {
     const logger = getLogger();
@@ -23,7 +24,8 @@ export class SQLiteService {
     this.db.pragma('journal_mode = WAL');
     
     const migration = new DatabaseMigration(this.db);
-    await migration.migrate();
+    try { await migration.migrate(); }
+    catch { this.close(); throw new Error('SQLite destination schema could not be verified'); }
     
     logger.success('SQLite database initialized');
   }
@@ -57,6 +59,7 @@ export class SQLiteService {
   }
   
   async insertTransactions(transactions: Transaction[]): Promise<void> {
+    if (this.requireDestination) throw new Error('Use atomic destination-bound ingestion');
     if (!this.db) throw new Error('Database not initialized');
     
     const insertStmt = this.db.prepare(`
@@ -89,15 +92,18 @@ export class SQLiteService {
    * Atomically claims a fingerprint for one transaction. The UNIQUE
    * constraint is the dedupe authority; conflicts preserve the first row.
    */
-  async claimTransaction(transaction: Transaction): Promise<boolean> {
+  async claimTransaction(transaction: Transaction, destination?: ExportDestination): Promise<boolean> {
     if (!this.db) throw new Error('Database not initialized');
 
+    if (this.requireDestination && !destination) throw new Error('A verified export destination is required');
+    if (destination) assertDestination(destination);
     if (!this.claimTransactionStatement) {
       this.claimTransactionStatement = this.db.prepare(`
       INSERT INTO transactions (
         transaction_fingerprint, user_id, account_number, amount,
-        process_date, filter_profile, export_status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        process_date, filter_profile, export_status, created_at,
+        spreadsheet_id, worksheet_id, worksheet_title, binding_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(transaction_fingerprint) DO NOTHING
     `);
     }
@@ -109,24 +115,67 @@ export class SQLiteService {
       transaction.processDate,
       transaction.filterProfile,
       transaction.exportStatus,
-      formatDateTime(new Date())
+      formatDateTime(new Date()),
+      destination?.spreadsheetId ?? null, destination?.worksheetId ?? null,
+      destination?.worksheetTitle ?? null, destination?.bindingVersion ?? null
     );
 
     return result.changes === 1;
   }
   
-  async updateExportStatus(fingerprints: string[], status: 'pending' | 'exported' | 'failed'): Promise<void> {
+  assertPendingDestination(destination: ExportDestination): void {
+    assertDestination(destination);
+    if (!this.db) throw new Error('Database not initialized');
+    if (this.db.prepare(`SELECT 1 FROM transactions WHERE export_status='pending'
+      AND NOT (spreadsheet_id IS ? AND worksheet_id IS ? AND worksheet_title IS ? AND binding_version IS ?) LIMIT 1`)
+      .get(destination.spreadsheetId, destination.worksheetId, destination.worksheetTitle, destination.bindingVersion)) {
+      throw new Error('Pending export destination is unresolved or different');
+    }
+  }
+
+  assignLegacyDestination(decision: {
+    approved: true; verifiedDestination: ExportDestination; fingerprints: readonly string[];
+  }): void {
+    const db = this.db;
+    if (!db) throw new Error('Database not initialized');
+    const { approved, verifiedDestination: destination, fingerprints } = decision;
+    if (approved !== true || !fingerprints.length || new Set(fingerprints).size !== fingerprints.length
+      || fingerprints.some(fingerprint => !/^[a-f0-9]{40}$/.test(fingerprint))) {
+      throw new Error('Explicit legacy assignment decision is required');
+    }
+    assertVerifiedDestination(destination);
+    const fields = [destination.spreadsheetId, destination.worksheetId, destination.worksheetTitle, destination.bindingVersion];
+    db.transaction(() => {
+      const update = db.prepare(`UPDATE transactions SET spreadsheet_id=?, worksheet_id=?, worksheet_title=?, binding_version=?
+        WHERE transaction_fingerprint=? AND export_status='pending' AND binding_version IS NULL`);
+      const same = db.prepare(`SELECT 1 FROM transactions WHERE transaction_fingerprint=? AND export_status='pending'
+        AND spreadsheet_id IS ? AND worksheet_id IS ? AND worksheet_title IS ? AND binding_version IS ?`);
+      for (const fingerprint of fingerprints) {
+        if (!update.run(...fields, fingerprint).changes && !same.get(fingerprint, ...fields)) {
+          throw new Error('Legacy assignment contains an ineligible or conflicting transaction');
+        }
+      }
+    })();
+  }
+
+  async updateExportStatus(fingerprints: string[], status: 'pending' | 'exported' | 'failed', destination?: ExportDestination): Promise<void> {
     if (!this.db) throw new Error('Database not initialized');
     
+    if (destination) assertDestination(destination);
     const updateStmt = this.db.prepare(`
       UPDATE transactions SET export_status = ?, exported_at = ?
-      WHERE transaction_fingerprint = ?
+      WHERE transaction_fingerprint = ? ${destination
+        ? 'AND spreadsheet_id = ? AND worksheet_id = ? AND worksheet_title = ? AND binding_version = ?'
+        : 'AND binding_version IS NULL'}
     `);
     
     const updateMany = this.db.transaction((fps: string[]) => {
       const exportedAt = status === 'exported' ? formatDateTime(new Date()) : null;
       for (const fp of fps) {
-        updateStmt.run(status, exportedAt, fp);
+        const fields = destination ? [destination.spreadsheetId, destination.worksheetId,
+          destination.worksheetTitle, destination.bindingVersion] : [];
+        const updated = updateStmt.run(status, exportedAt, fp, ...fields);
+        if (destination && updated.changes !== 1) throw new Error('Finalization destination does not match durable claim');
       }
     });
     
@@ -134,13 +183,16 @@ export class SQLiteService {
     getLogger().info(`Updated ${fingerprints.length} to status: ${status}`);
   }
   
-  async getPendingExports(): Promise<Transaction[]> {
+  async getPendingExports(destination?: ExportDestination): Promise<Transaction[]> {
+    if (this.requireDestination && !destination) throw new Error('A verified export destination is required');
     if (!this.db) throw new Error('Database not initialized');
     
-    const results = this.db.prepare(
-      'SELECT * FROM transactions WHERE export_status = ? ORDER BY process_date ASC'
-    ).all('pending') as any[];
-    
+    if (destination) this.assertPendingDestination(destination);
+    const results = this.db.prepare(`SELECT * FROM transactions WHERE export_status = 'pending'
+      ${destination ? 'AND spreadsheet_id IS ? AND worksheet_id IS ? AND worksheet_title IS ? AND binding_version IS ?' : ''}
+      ORDER BY process_date ASC`).all(...(destination ? [destination.spreadsheetId, destination.worksheetId,
+        destination.worksheetTitle, destination.bindingVersion] : [])) as any[];
+
     return results.map(r => this.mapToTransaction(r));
   }
 
@@ -187,20 +239,26 @@ export class SQLiteService {
    * The marker is only ever advanced AFTER the Sheets append + Mark-Exported
    * steps have succeeded (see MonitoringEngine.exportBuffer).
    */
-  async saveResumeMarker(keyId: string): Promise<void> {
+  async saveResumeMarker(keyId: string, destination?: ExportDestination): Promise<void> {
     if (!this.db) throw new Error('Database not initialized');
     this.db.prepare(
-      `INSERT INTO app_state(key, value, updated_at) VALUES('resume_marker', ?, ?)
+      `INSERT INTO app_state(key, value, updated_at) VALUES(?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-    ).run(keyId, formatDateTime(new Date()));
+    ).run(this.markerKey(destination), keyId, formatDateTime(new Date()));
   }
 
-  async getResumeMarker(): Promise<string | null> {
+  async getResumeMarker(destination?: ExportDestination): Promise<string | null> {
     if (!this.db) return null;
     const row = this.db.prepare(
-      `SELECT value FROM app_state WHERE key = 'resume_marker'`
-    ).get() as { value: string } | undefined;
+      `SELECT value FROM app_state WHERE key = ?`
+    ).get(this.markerKey(destination)) as { value: string } | undefined;
     return row?.value ?? null;
+  }
+
+  private markerKey(destination?: ExportDestination): string {
+    if (!destination) return 'resume_marker';
+    assertDestination(destination);
+    return 'resume_marker:' + JSON.stringify([destination.bindingVersion, destination.spreadsheetId, destination.worksheetId]);
   }
 
   async cleanupOldRecords(daysToKeep: number): Promise<void> {

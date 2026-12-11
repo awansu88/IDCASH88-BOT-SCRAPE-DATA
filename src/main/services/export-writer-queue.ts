@@ -1,3 +1,4 @@
+import type { ExportDestination } from './export-destination';
 import { WriteAdmissionClosed, type WriteAdmission } from './monitoring-lifecycle';
 import { activeExport, type ExportMeasurement } from '../diagnostics/export-performance';
 import { observe } from '../diagnostics/page-performance';
@@ -6,6 +7,7 @@ import { PendingExportRecovery, PendingRecoveryResult } from './pending-export-r
 export interface ExportDrainOptions {
   force?: boolean;
   batchSize?: number;
+  destination?: ExportDestination;
 }
 
 /**

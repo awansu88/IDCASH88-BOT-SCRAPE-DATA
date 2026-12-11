@@ -113,7 +113,7 @@ async function initializeApp() {
   }
 
   const configManager = new ConfigManager(appDirManager);
-  const sqliteService = new SQLiteService(appDirManager);
+  const sqliteService = new SQLiteService(appDirManager, true);
   const playwrightService = new PlaywrightService(appDirManager);
   const googleSheetsService = new GoogleSheetsService(appDirManager);
   const filterManager = new FilterManager(configManager);
@@ -142,7 +142,7 @@ async function initializeApp() {
     appDirManager.getLogsDir(), message => logger.warn(message));
   const monitoringEngine = new MonitoringEngine(
     playwrightService, filterManager, validator, fingerprintGen,
-    sqliteService, googleSheetsService, configManager, undefined, pagePerformance, exportPerformance, cyclePerformance
+    sqliteService, googleSheetsService, configManager, undefined, pagePerformance, exportPerformance, cyclePerformance, true
   );
   
   await monitoringEngine.initialize();

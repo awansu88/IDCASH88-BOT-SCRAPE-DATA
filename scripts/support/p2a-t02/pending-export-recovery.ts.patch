@@ -1,0 +1,114 @@
+diff --git a/src/main/services/pending-export-recovery.ts b/src/main/services/pending-export-recovery.ts
+index 2ac87ed..90102fe 100644
+--- a/src/main/services/pending-export-recovery.ts
++++ b/src/main/services/pending-export-recovery.ts
+@@ -1,3 +1,4 @@
++import { DestinationAdmissionError, type ExportDestination } from './export-destination';
+ import { WriteAdmissionClosed, type WriteAdmission } from './monitoring-lifecycle';
+ import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
+ import { observe } from '../diagnostics/page-performance';
+@@ -36,7 +37,7 @@ export class PendingExportRecovery {
+     private now: () => number = Date.now,
+   ) {}
+ 
+-  recover(options: { force?: boolean; batchSize?: number; admission?: WriteAdmission } = {}): Promise<PendingRecoveryResult> {
++  recover(options: { force?: boolean; batchSize?: number; admission?: WriteAdmission; destination?: ExportDestination } = {}): Promise<PendingRecoveryResult> {
+     if (this.inFlight) {
+       getLogger().info('[PENDING RECOVERY] skipped: recovery already running');
+       return Promise.resolve(this.emptyResult('RUNNING'));
+@@ -45,7 +46,7 @@ export class PendingExportRecovery {
+       return this.pendingCountResult('BACKOFF');
+     }
+ 
+-    const operation = this.drain(Math.max(1, options.batchSize || 1000), options.admission);
++    const operation = this.drain(Math.max(1, options.batchSize || 1000), options.admission, options.destination);
+     this.inFlight = operation;
+     operation.finally(() => {
+       if (this.inFlight === operation) this.inFlight = null;
+@@ -53,7 +54,7 @@ export class PendingExportRecovery {
+     return operation;
+   }
+ 
+-  private async drain(batchSize: number, admission?: WriteAdmission): Promise<PendingRecoveryResult> {
++  private async drain(batchSize: number, admission?: WriteAdmission, destination?: ExportDestination): Promise<PendingRecoveryResult> {
+     const startedAt = this.now();
+     const logger = getLogger();
+     if (this.shouldStop()) return this.pendingCountResult('STOPPED');
+@@ -61,11 +62,15 @@ export class PendingExportRecovery {
+       logger.info('[PENDING RECOVERY] deferred: Google Sheets unavailable');
+       return this.pendingCountResult('SHEETS_UNAVAILABLE');
+     }
++    if (destination) {
++      await this.googleSheetsService.verifyDestination(destination);
++      if (this.shouldStop()) return this.pendingCountResult('STOPPED');
++    }
+     const metric = activeExport.getStore();
+     const pendingStarted = exportSpan(metric);
+     let pending: Awaited<ReturnType<SQLiteService['getPendingExports']>>;
+     try {
+-      pending = await this.sqliteService.getPendingExports();
++      pending = await (destination ? this.sqliteService.getPendingExports(destination) : this.sqliteService.getPendingExports());
+     } finally {
+       endExportSpan(metric, 'pending', pendingStarted);
+     }
+@@ -85,7 +90,7 @@ export class PendingExportRecovery {
+     let remoteKeyIds: Set<string>;
+     let latestRemoteKeyId: string | null;
+     try {
+-      const remoteState = await this.googleSheetsService.getExportedKeyIdState();
++      const remoteState = await this.googleSheetsService.getExportedKeyIdState(destination);
+       remoteKeyIds = remoteState.keyIds;
+       latestRemoteKeyId = remoteState.latestKeyId;
+     } catch {
+@@ -110,7 +115,7 @@ export class PendingExportRecovery {
+           const finalizeStarted = exportSpan(metric);
+           try {
+             await this.sqliteService.updateExportStatus(
+-              alreadyRemote.map(t => t.transactionFingerprint), 'exported'
++              alreadyRemote.map(t => t.transactionFingerprint), 'exported', ...(destination ? [destination] as const : [] as const)
+             );
+           } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+           result.reconciled += alreadyRemote.length;
+@@ -118,7 +123,7 @@ export class PendingExportRecovery {
+           // latest marker from process_date ordering of pending SQLite rows.
+           if (latestRemoteKeyId) {
+             const markerStarted = exportSpan(metric);
+-            try { await this.sqliteService.saveResumeMarker(latestRemoteKeyId); }
++            try { await this.sqliteService.saveResumeMarker(latestRemoteKeyId, ... (destination ? [destination] : [])); }
+             finally { endExportSpan(metric, 'marker', markerStarted); }
+           }
+         }
+@@ -136,7 +141,7 @@ export class PendingExportRecovery {
+         break;
+       }
+       try {
+-        await this.googleSheetsService.appendTransactions(missing, admission);
++        await this.googleSheetsService.appendTransactions(missing, admission, destination);
+         result.appended += missing.length;
+         for (const transaction of missing) {
+           remoteKeyIds.add(this.keyId(transaction.transactionFingerprint));
+@@ -146,6 +151,7 @@ export class PendingExportRecovery {
+         // batch cannot regress the marker to the pre-append latest KEY_ID.
+         latestRemoteKeyId = this.keyId(missing[missing.length - 1].transactionFingerprint);
+       } catch (error) {
++        if (error instanceof DestinationAdmissionError) throw error;
+         if (error instanceof WriteAdmissionClosed) {
+           result.skipped = 'STOPPED';
+           break;
+@@ -161,14 +167,14 @@ export class PendingExportRecovery {
+         const finalizeStarted = exportSpan(metric);
+         try {
+           await this.sqliteService.updateExportStatus(
+-            missing.map(t => t.transactionFingerprint), 'exported'
++            missing.map(t => t.transactionFingerprint), 'exported', ...(destination ? [destination] as const : [] as const)
+           );
+         } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+         result.reconciled += missing.length;
+         finalizationStage = 'RESUME_MARKER';
+         const marker = this.keyId(missing[missing.length - 1].transactionFingerprint);
+         const markerStarted = exportSpan(metric);
+-        try { await this.sqliteService.saveResumeMarker(marker); }
++        try { await this.sqliteService.saveResumeMarker(marker, ...(destination ? [destination] : [])); }
+         finally { endExportSpan(metric, 'marker', markerStarted); }
+       } catch {
+         result.failureClass = 'LOCAL_FINALIZATION';
