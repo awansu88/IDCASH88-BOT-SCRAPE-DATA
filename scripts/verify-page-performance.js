@@ -116,6 +116,30 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         (_, i) => i % 2 ? ['SYNTHETIC_CELL'] : ['SYNTHETIC_CELL', 'EXTRA_CELL']) } };
       return { data: { values: remote.map(row => [row[options.range.includes('!D') ? 2 : 0]]) } };
     },
+    async batchGetByDataFilter(options) {
+      const [filter] = options.requestBody.dataFilters;
+      assert.equal(filter.gridRange.sheetId, 0);
+      assert.equal(filter.gridRange.startColumnIndex, 1);
+      assert.equal(filter.gridRange.endColumnIndex, 5);
+      trace.push(['durable-values-read', options]);
+      return { data: { spreadsheetId: options.spreadsheetId, valueRanges: [{ dataFilters: [filter],
+        valueRange: { values: remote.slice(filter.gridRange.startRowIndex - 1, filter.gridRange.endRowIndex === undefined
+          ? undefined : filter.gridRange.endRowIndex - 1) } }] } };
+    },
+    async batchUpdateByDataFilter(options) {
+      trace.push(['durable-values-update', options]);
+      const [request] = options.requestBody.data;
+      const { gridRange } = request.dataFilter;
+      assert.equal(gridRange.sheetId, 0);
+      assert.equal(options.requestBody.valueInputOption, 'USER_ENTERED');
+      request.values.forEach((row, index) => { remote[gridRange.startRowIndex - 1 + index] = row; });
+      if (scenario.stopDuringExport) requestedStop ??= engine.stopMonitoring();
+      return { data: { spreadsheetId: options.spreadsheetId, responses: [{
+        dataFilter: request.dataFilter, updatedRows: request.values.length, updatedColumns: 4,
+        updatedCells: request.values.length * 4,
+        updatedRange: 'MASTER!B' + (gridRange.startRowIndex + 1) + ':E' + gridRange.endRowIndex,
+      }] } };
+    },
     async update(options) {
       trace.push(['sheets-update', options]);
       if (scenario.writeFailure === 'before') throw privateError;
@@ -263,11 +287,18 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       await sqlite.claimTransaction({ ...raw, transactionFingerprint: fp, filterProfile: 'seed', exportStatus: 'pending' });
       remote.push([raw.userName, raw.amount, fp.slice(0, 8).toUpperCase(), raw.processDate]);
     }
-    if (scenario.boundPendingOnOpen) {
+    if (scenario.boundPendingOnOpen || scenario.historicalBoundOnOpen) {
       const raw = new RawHttpHtmlParser().parse(first).transactions[0];
       const verified = await sheets.verifyDestination();
-      await sqlite.claimTransaction({ ...raw, transactionFingerprint: fingerprint.generate(raw),
-        filterProfile: 'seed', exportStatus: 'pending' }, verified);
+      if (scenario.historicalBoundOnOpen) {
+        sqlite.getDb().prepare(`INSERT INTO transactions(transaction_fingerprint,user_id,account_number,amount,
+          process_date,filter_profile,spreadsheet_id,worksheet_id,worksheet_title,binding_version) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+          .run(fingerprint.generate(raw), raw.userName, raw.accountNumber, raw.amount, raw.processDate,
+            'seed', verified.spreadsheetId, verified.worksheetId, verified.worksheetTitle, verified.bindingVersion);
+      } else {
+        await sqlite.claimTransaction({ ...raw, transactionFingerprint: fingerprint.generate(raw),
+          filterProfile: 'seed', exportStatus: 'pending' }, verified);
+      }
       sqlite.close();
       await sqlite.initialize();
       if (scenario.recoverRemoteMatch) remote.push([raw.userName, raw.amount,
@@ -344,6 +375,12 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
     } finally {
       if (sampler) clearInterval(sampler);
       if (requestedStop) await requestedStop.catch(() => {});
+    }
+    if (scenario.assertDurableRestartHold) {
+      assert.equal(engine.getState(), 'HOLD');
+      await assert.rejects(engine.stopMonitoring(), /hold/i);
+      await assert.rejects(engine.startMonitoring(panel), /hold/i);
+      assert.equal(engine.getState(), 'HOLD');
     }
     const processingMs = performance.now() - start;
     const during = counts();
@@ -697,7 +734,16 @@ if (require.main === module) (async () => {
     const destinationR3 = process.argv.includes('--p2a-t02-r3');
     if (destinationR3) assert(destinationR2, 'P2A-T02 R3 requires the complete R2 gate');
     if (destinationR2) assert(destinationMode, 'P2A-T02 R2 requires the complete destination gate');
-    if (destinationMode) assert(lifecycleMode, 'P2A-T02 requires the complete P2A-T01 gate');
+    if (destinationMode) {
+      assert(lifecycleMode, 'P2A-T02 requires the complete P2A-T01 gate');
+      const { checkout, runScript } = require('./support/p2a-t03/reference');
+      const approved = checkout(temporary);
+      const markers = ['P2A-T02 DESTINATION AND MIGRATION VALIDATION: SATISFIED'];
+      if (destinationR2) markers.push('P2A-T02 R2 PRODUCTION-STRICT AND HARDENING VALIDATION: SATISFIED');
+      if (destinationR3) markers.push('P2A-T02 R3 SUPPORTED-SCHEMA ADMISSION VALIDATION: SATISFIED');
+      runScript(approved, ['scripts/verify-page-performance.js', ...process.argv.slice(2)], markers);
+      return;
+    }
     if (lifecycleMode) {
       assert(process.argv.includes('--require-frozen') && process.argv.includes('--integration'),
         'P2A-T01 requires formal frozen and mandatory integrated validation');
@@ -719,16 +765,6 @@ if (require.main === module) (async () => {
           const phaseOne = buildCheckpoint(process.env.P1_T04_R2_CHECKOUT, temporary, 'T04-R2');
           await integrated(path.join(temporary, 'phase-one-comparison'), baseline, phaseOne);
         }
-        if (destinationMode) {
-          const preceding = buildCheckpoint(process.env.P2A_T01_R2_CHECKOUT, temporary, 'T01-R2');
-          const scoped = path.join(temporary, 'destination-reference');
-          fs.mkdirSync(scoped);
-          await require('./support/p2a-t02/destination-tests')(scoped, preceding);
-          if (destinationR2) {
-            const r1 = buildCheckpoint(process.env.P2A_T02_R1_CHECKOUT, temporary, 'T02-R1');
-            await require('./support/p2a-t02-r2/hardening-tests').run(path.join(scoped, 'r2'), preceding, r1);
-          }
-        }
         if (process.argv.includes('--r2')) {
           const review = buildCheckpoint(process.env.P1_T04_R1_CHECKOUT, temporary, 'T04-R1');
           await integrated(path.join(temporary, 'r1-comparison'), baseline, review);
@@ -741,7 +777,6 @@ if (require.main === module) (async () => {
         require('./support/p2a-t01-r2/formal-negatives')();
         const { requireCompletion } = require('./support/p2a-t01-r2/formal-gate');
         const safetyArgs = [path.join(__dirname, 'verify-cycle-performance.js')];
-        if (destinationR3) safetyArgs.push('--p2a-t02-r3');
         const safety = spawnSync(process.execPath, safetyArgs, {
           env: process.env, encoding: 'utf8', timeout: 90_000,
         });
@@ -749,18 +784,6 @@ if (require.main === module) (async () => {
         process.stderr.write(safety.stderr ?? '');
         requireCompletion(safety);
         console.log('P2A-T01 SAFETY VALIDATION: SATISFIED');
-        if (destinationMode) console.log('P2A-T02 DESTINATION AND MIGRATION VALIDATION: SATISFIED');
-        if (destinationR2) {
-          const { verifyR2, negatives } = require('./support/p2a-t02-r2/formal-gate');
-          verifyR2(safety);
-          negatives(temporary, root);
-          console.log('P2A-T02 R2 PRODUCTION-STRICT AND HARDENING VALIDATION: SATISFIED');
-        }
-        if (destinationR3) {
-          const { completion } = require('./support/p2a-t02-r3/schema-tests');
-          assert(safety.stdout.split(/\r?\n/).includes(completion), 'P2A-T02 R3 required schema cases did not complete');
-          console.log('P2A-T02 R3 SUPPORTED-SCHEMA ADMISSION VALIDATION: SATISFIED');
-        }
       } else console.log('Formal three-way validation: SATISFIED');
     } else if (process.argv.includes('--benchmark')) await benchmark(temporary, process.env.P1_FROZEN_DIST);
     else {

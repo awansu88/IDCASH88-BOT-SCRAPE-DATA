@@ -228,7 +228,7 @@ function structuralGuards() {
     && !file.endsWith('google-sheets-service.ts')).map(file => path.relative(ROOT, file).replaceAll(path.sep, '/')),
   ['src/main/services/pending-export-recovery.ts']);
   assert.deepStrictEqual([...read('src/main/services/database-migration.ts').matchAll(/version:\s*(\d+)/g)]
-    .map(match => Number(match[1])), [1, 2]);
+    .map(match => Number(match[1])), [1, 2, 3]);
   const sheets = read('src/main/services/google-sheets-service.ts');
   assert.match(sheets, /const destinationRange = `\$\{WORKSHEET_NAME\}!\$\{COLUMN\.USER_ID\}/);
   assert.match(sheets, /return \[\s*t\.userName,\s*t\.amount,\s*t\.transactionFingerprint\.substring\(0, 8\)\.toUpperCase\(\),\s*t\.createdAt \|\| t\.processDate,\s*\]/);

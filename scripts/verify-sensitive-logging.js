@@ -158,7 +158,7 @@ async function fastCases(){
     assert.strictEqual(result.terminationReason,scenario==='valid'?'MAX_SCAN_REACHED':scenario==='login'?'SESSION_EXPIRED':'UNSAFE_RESPONSE');check();
   }
 }
-const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t02-r3/integrity');
+const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t03/integrity');
 const { hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 // Ignore only checkout newline conversion; every other source byte remains protected.
 const normalizeNewlines=source=>source.replace(/\r\n/g,'\n');
@@ -175,7 +175,7 @@ function assertProtected(actual,expected,message){
   const baseline=file=>execFileSync('git',['show',`${reviewed}:${file}`],{cwd:root,encoding:'utf8'});
   for(const file of ['src/main/sources/deposit-column-resolver.ts','src/main/sources/deposit-table-layouts.ts',
     'src/main/services/fingerprint-generator.ts','src/main/services/central-ingest-service.ts','src/main/services/sqlite-service.ts',
-    'src/main/services/database-migration.ts','src/main/services/google-sheets-service.ts','src/main/services/pending-export-recovery.ts',
+    'src/main/services/database-migration.ts','src/main/services/maintenance-service.ts','src/main/services/google-sheets-service.ts','src/main/services/pending-export-recovery.ts',
     'src/main/sources/raw-http-html-parser.ts','src/main/sources/fast-http-source-adapter.ts']) {
     const actual=fs.readFileSync(path.join(root,file),'utf8');
     if (hasLifecycleException(file)) verifyLifecycleCandidate(root,file,reviewed,actual);

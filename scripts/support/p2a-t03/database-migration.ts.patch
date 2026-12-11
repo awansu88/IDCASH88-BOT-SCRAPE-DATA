@@ -1,0 +1,109 @@
+diff --git a/src/main/services/database-migration.ts b/src/main/services/database-migration.ts
+index 6217733..a49b8e8 100644
+--- a/src/main/services/database-migration.ts
++++ b/src/main/services/database-migration.ts
+@@ -1,4 +1,5 @@
+ import Database from 'better-sqlite3';
++import { intentIndexes, intentTables, intentTriggers } from './export-intent-schema';
+ import { getLogger } from './logger-service';
+ 
+ interface Migration {
+@@ -90,6 +91,14 @@ export class DatabaseMigration {
+         for (const sql of Object.values(bindingTriggers)) db.exec(sql);
+       },
+     },
++    {
++      version: 3,
++      name: 'snapshot_and_write_intent',
++      up: db => {
++        db.exec('ALTER TABLE transactions ADD COLUMN panel_created_at TEXT');
++        for (const sql of Object.values({ ...intentTables, ...intentIndexes, ...intentTriggers })) db.exec(sql);
++      },
++    },
+   ];
+   
+   constructor(private db: Database.Database) {}
+@@ -99,26 +108,41 @@ export class DatabaseMigration {
+     const currentVersion = this.getCurrentVersion();
+     logger.info(`Current database version: ${currentVersion}`);
+     
+-    if (![0, 1, 2].includes(currentVersion)) throw new Error('Unsupported database schema version');
++    if (![0, 1, 2, 3].includes(currentVersion)) throw new Error('Unsupported database schema version');
+     if (currentVersion > 0) this.verifySchema(currentVersion);
+     this.db.transaction(() => {
+       for (const migration of this.migrations.filter(item => item.version > currentVersion)) {
+         migration.up(this.db);
+         this.db.prepare('UPDATE schema_version SET version = ?').run(migration.version);
++        if (migration.version === 2) this.verifySchema(2);
+       }
+-      this.verifySchema(2);
++      this.verifySchema(3);
+     })();
+   }
+ 
+   private verifyAdditionalSchema(version: number): void {
+     const tables = this.db.prepare("SELECT name, sql FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'")
+       .all() as { name: string; sql: string }[];
+-    if (tables.length !== supportedTables.length
++    const addedTables = version === 3 ? Object.entries(intentTables) : [];
++    if (tables.length !== supportedTables.length + addedTables.length
+       || supportedTables.some(table => !tables.some(record => record.name === table))) {
+       throw new Error('Unsupported database tables');
+     }
+ 
+-    for (const { name, sql } of tables) {
++    for (const [name, expected] of addedTables) {
++      const actual = tables.find(table => table.name === name)?.sql;
++      if (!actual || schemaTokens(actual).join(' ') !== schemaTokens(expected).join(' ')) {
++        throw new Error('Unsupported export intent table');
++      }
++    }
++    const indexes = this.db.prepare(`SELECT name, sql FROM sqlite_schema WHERE type='index' AND sql IS NOT NULL
++      AND tbl_name IN ('export_snapshots','export_intents','export_intent_rows')`).all() as { name: string; sql: string }[];
++    const expectedIndexes = version === 3 ? Object.entries(intentIndexes) : [];
++    if (indexes.length !== expectedIndexes.length || expectedIndexes.some(([name, sql]) => !indexes.some(index =>
++      index.name === name && schemaTokens(index.sql).join(' ') === schemaTokens(sql).join(' ')))) {
++      throw new Error('Unsupported export intent indexes');
++    }
++    for (const { name, sql } of tables.filter(table => supportedTables.includes(table.name as SupportedTable))) {
+       const tokens = schemaTokens(sql);
+       for (let i = 0; i < tokens.length; i++) {
+         const token = tokens[i];
+@@ -133,7 +157,8 @@ export class DatabaseMigration {
+ 
+     const triggers = this.db.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger'")
+       .all() as { name: string; sql: string }[];
+-    const expected = version === 2 ? Object.entries(bindingTriggers) : [];
++    const expected = version === 3 ? Object.entries({ ...bindingTriggers, ...intentTriggers })
++      : version === 2 ? Object.entries(bindingTriggers) : [];
+     if (triggers.length !== expected.length || expected.some(([name, sql]) => !triggers.some(trigger =>
+       trigger.name === name && schemaTokens(trigger.sql).join(' ') === schemaTokens(sql).join(' ')))) {
+       throw new Error('Unsupported database triggers');
+@@ -202,7 +227,7 @@ export class DatabaseMigration {
+     const versions = required('schema_version', 'version', {
+       version: ['INTEGER', false], applied_at: ['TEXT', true, 'CURRENT_TIMESTAMP'],
+     });
+-    if (columns.length !== (version === 2 ? 14 : 10) || state.length !== 3 || versions.length !== 2) {
++    if (columns.length !== (version === 3 ? 15 : version === 2 ? 14 : 10) || state.length !== 3 || versions.length !== 2) {
+       throw new Error('Unsupported additional database columns');
+     }
+     const appStateKey = this.db.prepare(`SELECT i.partial, x.name, x.coll
+@@ -227,7 +252,17 @@ export class DatabaseMigration {
+     if (indexes.some(index => (index as { origin?: string }).origin === 'pk') || !uniqueFingerprint || !bindings || this.getCurrentVersion() !== version) {
+       throw new Error('Unsupported destination migration schema');
+     }
+-    if (version === 2) {
++    if (version === 3) {
++      const panel = columns.find(column => column.name === 'panel_created_at');
++      if (!panel || panel.type.toUpperCase() !== 'TEXT' || panel.hidden || panel.pk || panel.notnull || panel.dflt_value !== null) {
++        throw new Error('Unsupported panel timestamp column');
++      }
++      if (['export_snapshots', 'export_intents', 'export_intent_rows'].some(table =>
++        this.db.pragma('foreign_key_check(' + table + ')', { simple: true }) !== undefined)) {
++        throw new Error('Invalid export intent references');
++      }
++    }
++    if (version >= 2) {
+       if (this.db.prepare(`SELECT 1 FROM transactions WHERE NOT ((${absentBinding()}) OR (${completeBinding()})) LIMIT 1`).get()) {
+         throw new Error('Invalid persisted destination binding');
+       }

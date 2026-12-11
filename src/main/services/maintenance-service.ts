@@ -258,6 +258,7 @@ export class MaintenanceService {
     if (this.monitoringEngine.getState() !== 'IDLE') {
       throw new Error('Stop monitoring before restoring a backup.');
     }
+    this.sqliteService.assertBackupRestoreSafe();
     const manifestPath = path.join(backupPath, 'manifest.json');
     if (!fs.existsSync(manifestPath)) throw new Error('Selected folder is not a valid backup (missing manifest.json).');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

@@ -317,12 +317,28 @@ export class MonitoringEngine {
       this.resumeMarker = await this.sqliteService.getResumeMarker(verified);
     }
     if (signal.aborted) throw new Error('Monitoring startup was stopped');
+    // Never use D-column membership to change a marker ahead of durable recovery.
+    let recoverBeforeMarker = false;
+    if (this.destination) {
+      try {
+        this.sqliteService.assertHistoricalExportClear();
+        recoverBeforeMarker = Boolean(this.sqliteService.durableExport().active(this.destination));
+      } catch {
+        recoverBeforeMarker = true;
+      }
+    }
+    if (recoverBeforeMarker) {
+      await this.recoverPendingExports({ force: true }, 'startup',
+        this.exportPerformance ? { run: this.performanceRun } : undefined);
+      if (signal.aborted) throw new Error('Monitoring startup was stopped');
+    }
     await this.resolveResumeMarker();
     if (signal.aborted) throw new Error('Monitoring startup was stopped');
 
     // Startup recovery is independent of browser rediscovery and its
     // fingerprint cache. The force option bypasses only cycle backoff.
-    await this.recoverPendingExports({ force: true }, 'startup', this.exportPerformance ? { run: this.performanceRun } : undefined);
+    if (!recoverBeforeMarker) await this.recoverPendingExports({ force: true }, 'startup',
+      this.exportPerformance ? { run: this.performanceRun } : undefined);
 
     if (signal.aborted) throw new Error('Monitoring startup was stopped');
     ready();

@@ -1,3 +1,4 @@
+import { DurableExportHold, type ExportIntent, type ExportPayload } from './durable-export-store';
 import { DestinationAdmissionError, discoverDestination, sameDestination, type ExportDestination } from './export-destination';
 import type { WriteAdmission } from './monitoring-lifecycle';
 import { randomUUID } from 'node:crypto';
@@ -369,6 +370,100 @@ export class GoogleSheetsService {
    * destination range so the caller (MonitoringEngine) can log the export
    * block and advance the Resume Marker.
    */
+  private exportGrid(destination: ExportDestination, firstRow: number, lastRow?: number) {
+    return { sheetId: destination.worksheetId, startRowIndex: firstRow - 1,
+      ...(lastRow !== undefined && { endRowIndex: lastRow }), startColumnIndex: 1, endColumnIndex: 5 };
+  }
+
+  private async readExportGrid(destination: ExportDestination, firstRow: number,
+    render: 'FORMULA' | 'UNFORMATTED_VALUE', phase: 'key' | 'insertion', lastRow?: number): Promise<unknown[][]> {
+    this.assertCurrentDestination(destination);
+    const gridRange = this.exportGrid(destination, firstRow, lastRow);
+    const metric = activeExport.getStore();
+    const started = exportSpan(metric);
+    let response;
+    try {
+      if (metric) observe(() => metric.invoke(phase, this.telemetryDestination()));
+      response = await this.sheetsClient.spreadsheets.values.batchGetByDataFilter({
+        spreadsheetId: destination.spreadsheetId,
+        requestBody: { dataFilters: [{ gridRange }], valueRenderOption: render },
+      });
+    } catch (error) {
+      if (metric) observe(() => metric.failed(phase));
+      throw error;
+    } finally { endExportSpan(metric, phase, started); }
+    const matches = response.data?.valueRanges;
+    if (response.data?.spreadsheetId !== destination.spreadsheetId || matches?.length !== 1
+      || matches[0].dataFilters?.length !== 1
+      || !this.matchesGrid(matches[0].dataFilters[0].gridRange, gridRange)
+      || !matches[0].valueRange) throw new DurableExportHold();
+    const rows = matches[0].valueRange.values ?? [];
+    if (!Array.isArray(rows) || rows.some(row => !Array.isArray(row))) throw new DurableExportHold();
+    if (metric) observe(() => metric.read(phase, rows));
+    return rows;
+  }
+
+  private matchesGrid(actual: Record<string, unknown> | undefined, expected: ReturnType<GoogleSheetsService['exportGrid']>) {
+    return actual && Object.entries(expected).every(([key, value]) => actual[key] === value)
+      && Object.keys(actual).every(key => Object.prototype.hasOwnProperty.call(expected, key));
+  }
+
+  async locateDurableExport(destination: ExportDestination, payloads: readonly ExportPayload[]): Promise<number> {
+    await this.verifyDestination(destination);
+    const rows = await this.readExportGrid(destination, 2, 'UNFORMATTED_VALUE', 'insertion');
+    const keys = new Set(payloads.map(row => row[2]));
+    if (keys.size !== payloads.length || rows.some(row => keys.has(String(row[2] ?? '').trim().toUpperCase()))) {
+      throw new DurableExportHold();
+    }
+    const isEmpty = (cell: unknown) => cell === undefined || cell === null || cell === '';
+    const found = rows.findIndex(row => isEmpty(row[0]) || String(row[0]).trim() === '');
+    const index = found < 0 ? rows.length : found;
+    const firstRow = index + 2;
+    const target = await this.readExportGrid(destination, firstRow, 'FORMULA', 'insertion', firstRow + payloads.length - 1);
+    if (target.some(row => row.some(cell => !isEmpty(cell)))) throw new DurableExportHold();
+    return firstRow;
+  }
+
+  async confirmDurableExport(destination: ExportDestination, intent: ExportIntent): Promise<void> {
+    await this.verifyDestination(destination);
+    const rows = await this.readExportGrid(destination, 2, 'UNFORMATTED_VALUE', 'key');
+    const keys = new Map<string, number>();
+    for (const row of rows) {
+      const key = String(row[2] ?? '').trim().toUpperCase();
+      keys.set(key, (keys.get(key) ?? 0) + 1);
+    }
+    for (const [index, { payload }] of intent.rows.entries()) {
+      const remote = rows[intent.first_row - 2 + index];
+      if (keys.get(payload[2]) !== 1 || remote?.length !== payload.length
+        || !payload.every((value, cell) => remote[cell] === value)) throw new DurableExportHold();
+    }
+  }
+
+  async sendDurableExport(destination: ExportDestination, intent: ExportIntent, admit: () => void): Promise<void> {
+    this.assertCurrentDestination(destination);
+    const gridRange = this.exportGrid(destination, intent.first_row, intent.last_row);
+    const rows = intent.rows.map(row => row.payload);
+    const metric = activeExport.getStore();
+    const started = exportSpan(metric);
+    try {
+      if (metric) observe(() => metric.invoke('write', this.telemetryDestination(), rows));
+      admit();
+      const { data } = await this.sheetsClient.spreadsheets.values.batchUpdateByDataFilter({
+        spreadsheetId: destination.spreadsheetId,
+        requestBody: { valueInputOption: 'USER_ENTERED', data: [{ dataFilter: { gridRange }, values: rows }] },
+      }, { retry: false });
+      const acknowledgement = data?.responses?.[0];
+      if (data?.spreadsheetId !== destination.spreadsheetId || data.responses?.length !== 1
+        || !this.matchesGrid(acknowledgement?.dataFilter?.gridRange, gridRange)
+        || acknowledgement.updatedRows !== rows.length || acknowledgement.updatedColumns !== 4
+        || acknowledgement.updatedCells !== rows.length * 4
+        || acknowledgement.updatedRange !== `MASTER!B${intent.first_row}:E${intent.last_row}`) throw new DurableExportHold();
+    } catch (error) {
+      if (metric) observe(() => metric.failed('write'));
+      throw error;
+    } finally { endExportSpan(metric, 'write', started); }
+  }
+
   async appendTransactions(transactions: Transaction[], admission?: WriteAdmission, destination?: ExportDestination): Promise<ExportResult> {
     if (!this.sheetsClient || !this.currentConfig) {
       throw new Error('Google Sheets client not initialized');

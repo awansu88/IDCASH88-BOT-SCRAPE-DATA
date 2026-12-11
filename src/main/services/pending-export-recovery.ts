@@ -1,3 +1,4 @@
+import { DurableExportHold } from './durable-export-store';
 import { DestinationAdmissionError, type ExportDestination } from './export-destination';
 import { WriteAdmissionClosed, type WriteAdmission } from './monitoring-lifecycle';
 import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
@@ -55,6 +56,10 @@ export class PendingExportRecovery {
   }
 
   private async drain(batchSize: number, admission?: WriteAdmission, destination?: ExportDestination): Promise<PendingRecoveryResult> {
+    if (this.sqliteService.usesDurableExport?.()) {
+      if (!destination) throw new DurableExportHold();
+      return this.drainDurably(batchSize, admission, destination);
+    }
     const startedAt = this.now();
     const logger = getLogger();
     if (this.shouldStop()) return this.pendingCountResult('STOPPED');
@@ -194,6 +199,90 @@ export class PendingExportRecovery {
       `appended=${result.appended}, reconciled=${result.reconciled}, remaining=${result.remaining}, ` +
       `durationMs=${this.now() - startedAt}`
     );
+    return result;
+  }
+
+  private async drainDurably(batchSize: number, admission: WriteAdmission | undefined,
+    destination: ExportDestination): Promise<PendingRecoveryResult> {
+    if (!admission) throw new DurableExportHold();
+    if (this.shouldStop()) return this.pendingCountResult('STOPPED');
+    if (!this.googleSheetsService.isConnected()) return this.pendingCountResult('SHEETS_UNAVAILABLE');
+    const store = this.sqliteService.durableExport();
+    const metric = activeExport.getStore();
+    let result: PendingRecoveryResult = this.emptyResult(null);
+    let unresolvedRecovery = false;
+    let localFinalization = false;
+    try {
+      admission.check();
+      this.sqliteService.assertHistoricalExportClear();
+      const pendingStarted = exportSpan(metric);
+      const pending = await this.sqliteService.getPendingExports(destination)
+        .finally(() => endExportSpan(metric, 'pending', pendingStarted));
+      result = this.resultWithPending(null, pending.length);
+      if (metric) observe(() => { metric.pendingDepth = metric.selected = pending.length; });
+      const active = store.active(destination);
+      const recovered = new Set<string>();
+      if (active?.state === 'PREPARED') {
+        admission.check();
+        store.transition(active.id, 'NOT_SENT');
+      } else if (active) {
+        unresolvedRecovery = true;
+        if (active.state === 'UNRESOLVED') {
+          store.assertUnambiguousKeys(active.rows);
+          await this.googleSheetsService.confirmDurableExport(destination, active);
+          store.acknowledge(active.id);
+        }
+        localFinalization = true;
+        store.finalize(active.id, destination);
+        localFinalization = false;
+        unresolvedRecovery = false;
+        active.rows.forEach(row => recovered.add(row.fingerprint));
+        result.alreadyRemote = result.reconciled = active.rows.length;
+      }
+      const remaining = pending.filter(row => !recovered.has(row.transactionFingerprint));
+      for (let offset = 0; offset < remaining.length; offset += batchSize) {
+        admission.check();
+        const batch = remaining.slice(offset, offset + batchSize);
+        const payloadStarted = exportSpan(metric);
+        const payload = store.payloads(batch, destination).map(row => row.payload);
+        endExportSpan(metric, 'payload', payloadStarted);
+        const startRow = await this.googleSheetsService.locateDurableExport(destination, payload);
+        admission.check();
+        const intent = store.prepare(destination, startRow, batch);
+        let admitted = false;
+        try {
+          await this.googleSheetsService.sendDurableExport(destination, intent, () => {
+            admission.check();
+            store.transition(intent.id, 'UNRESOLVED');
+            admitted = true;
+          });
+        } catch (error) {
+          if (!admitted) store.transition(intent.id, 'NOT_SENT');
+          if (admitted) throw new DurableExportHold();
+          throw error;
+        }
+        result.appended += batch.length;
+        const finalizeStarted = exportSpan(metric);
+        localFinalization = true;
+        try {
+          store.acknowledge(intent.id);
+          store.finalize(intent.id, destination);
+        }
+        catch { throw new DurableExportHold(); }
+        finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+        localFinalization = false;
+        result.reconciled += batch.length;
+      }
+      this.resetBackoff();
+    } catch (error) {
+      if (error instanceof WriteAdmissionClosed) result.skipped = 'STOPPED';
+      else {
+        if (error instanceof DurableExportHold || error instanceof DestinationAdmissionError || unresolvedRecovery) admission.unresolved();
+        result.failureClass = localFinalization ? 'LOCAL_FINALIZATION' : 'SHEETS_APPEND';
+        this.scheduleBackoff();
+      }
+    }
+    result.remaining = await this.sqliteService.getPendingExportCount();
     return result;
   }
 

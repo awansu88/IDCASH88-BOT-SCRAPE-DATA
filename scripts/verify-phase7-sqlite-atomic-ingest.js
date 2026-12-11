@@ -34,7 +34,7 @@ const transaction = (fingerprint, filter = 'First', overrides = {}) => ({
     const pendingFp = '9'.repeat(40); assert.equal(await sqlite.claimTransaction(transaction(pendingFp, 'Across Filters')), true);
     assert.equal(await sqlite.claimTransaction(transaction(pendingFp, 'Other Filter')), false);
     assert.equal(db.prepare('SELECT filter_profile FROM transactions WHERE transaction_fingerprint=?').get(pendingFp).filter_profile, 'Across Filters');
-    assert.equal(db.prepare('SELECT version FROM schema_version').get().version, 2);
+    assert.equal(db.prepare('SELECT version FROM schema_version').get().version, 3);
     sqlite.close(); sqlite = new SQLiteService({ getDatabasePath: () => dbPath }); await sqlite.initialize();
     assert.ok((await sqlite.getPendingExports()).some(row => row.transactionFingerprint === pendingFp));
     db = sqlite.getDb(); db.exec('DROP TABLE transactions');

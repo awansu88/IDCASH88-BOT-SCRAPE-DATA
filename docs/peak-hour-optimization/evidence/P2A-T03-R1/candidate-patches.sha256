@@ -1,0 +1,6 @@
+fab383388d45a74a0379ac38e74255a3c8f92468d0b47bbe384258a922015a37  scripts/support/p2a-t03/database-migration.ts.patch
+1a9c3646515d65f2415f2c9d99fd8e262606f6c06e304555f63dd71d66842cc9  scripts/support/p2a-t03/google-sheets-service.ts.patch
+787f58cec32ef12951d0c2c3d036d4bf5bf63b7824b4690235e47bb41036046f  scripts/support/p2a-t03/maintenance-service.ts.patch
+b7852501a8f162366d9d91909ff4caf97bfabab4e0485b5f76037f165360b841  scripts/support/p2a-t03/monitoring-engine.ts.patch
+5323bcf91772e79ac7420ac3e500ee098eedc67cf26512cfabb939758b88939e  scripts/support/p2a-t03/pending-export-recovery.ts.patch
+b402fc29163e12636cfb8f924a977d40ecb7fd45f7e3e86a20626cdaa031d4f9  scripts/support/p2a-t03/sqlite-service.ts.patch

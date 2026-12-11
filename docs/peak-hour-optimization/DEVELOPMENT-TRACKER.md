@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T02 R3 ONLY |
+| 2A | ACTIVE — P2A-T03 R1 ONLY |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -27,12 +27,14 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-T04 R2 | Historical CONDITIONAL PASS. Owner approved for development and granted qualified Phase 1 completion with an explicit performance exception. |
 | P2A-T01 R1 | Final independent verdict CORRECTION REQUIRED. Final owner approval not granted. Authorized correction baseline only. Five candidate patch digests independently verified, with exception approval pending. |
 | P2A-T01 R2 | Historical final technical verdict CONDITIONAL PASS. Owner approved for development, including five R1 and three R2 exact cumulative exceptions. F14-01 through F14-06 close in the tested scope. Native Electron quit and full durable F14 remain pending. |
-| Retained F14 findings | F14-07 OPEN for T03 and T07. F14-08 accepted documented limitation for T07. F14-09 OPEN for correction and validation before Phase 2A completion. T01 AC-17 remains partial and mandatory at T07. |
-| P2A-T02 R1 | Final independent verdict CORRECTION REQUIRED. Owner implementation approval was not granted. The owner authorized use as the R2 correction baseline only. The nine candidate patches remain pending approval. |
-| P2A-T02 R2 | Historical independent verdict CONDITIONAL PASS. The owner authorized R3 correction. Final implementation approval was not granted. All thirteen T02 R1/R2 candidate exceptions remain approval pending. |
-| P2A-T02 R3 | Supported-schema admission correction only. F15-11, AC-28, R2-C04 and R2-C06 met in the tested scope. Technical review, implementation owner approval and the one new static candidate exception approval remain pending. |
+| Retained F14 findings | F14-07 exercised in T03 isolated durability tests. Mandatory integrated validation remains at T07. F14-08 accepted documented limitation for T07. F14-09 OPEN for correction and validation before Phase 2A completion. T01 AC-17 remains partial and mandatory at T07. |
+| P2A-T02 R1 | Final independent verdict CORRECTION REQUIRED. Owner implementation approval was not granted. The owner authorized use as the R2 correction baseline only. The nine patches initially awaited approval. The owner subsequently approved them for development with T02 R3. |
+| P2A-T02 R2 | Historical independent verdict CONDITIONAL PASS. The owner authorized R3 correction. Final implementation approval was not granted. The thirteen R1/R2 patches initially awaited approval. The owner subsequently approved them for development with T02 R3. |
+| P2A-T02 R3 | Owner approved cumulative T02 R1/R2/R3 for development, including all 14 exact controlled exceptions. Owner-approved acceptance is 27 MET / 4 PARTIAL for T02, 22 MET / 2 PARTIAL for R2 and 12 MET for R3. F15-01, F15-03, F15-09, F15-10 and F15-11 resolved in tested scope. |
+| P2A-T03 R1 | Immutable export snapshots and durable write intents submitted for technical review. Candidate exception and implementation owner approvals remain pending. |
+| Controlled Cutover & Evidence-Based Recovery | Owner-approved Option C. Bound historical pending rows without reliable send evidence hold the affected destination. Key absence, key membership and a newly prepared snapshot are insufficient proof. Mandatory Phase 7 release gate. |
 | Retained P2A-T02 deferrals | R2-C10 / F15-07 PARTIALLY MET, mandatory at T04/T07. R2-C14 / F15-06 PARTIALLY MET, mandatory at T07. Actual process-interrupted migration UNVERIFIED, mandatory at T07. |
-| Retained F15 dependencies | F15-02 mandatory at T03, T04 and T07. F15-04 mandatory at T05. F15-05 mandatory at T06. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
+| Retained F15 dependencies | F15-02 partially met in T03 numeric transport fixtures. Mandatory T04/T07 closure remains. F15-04 mandatory at T05. F15-05 mandatory at T06. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
 | Historical deferred acceptance | P1-T01 AC-04, P1-T02 AC-10, P1-T03 AC-11 and AC-13 closed in the tested scope. |
 | Phase 3 performance debt | P1-02 OPEN, P1-21 PARTIAL and P1-T04 AC-28 NOT MET. Mandatory revalidation in Phase 3. Proposed enabled overhead target remains at most 5%. Diagnostics default OFF. |
 | P1-02 | OPEN — R2 matched core all-ON overhead +11.24%, versus +19.17% matched R1. Four of eleven R2 workloads were within 5%. |
@@ -47,7 +49,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
 | P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | P2A-T03 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
+| Future work | P2A-T04 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -180,4 +182,15 @@ The [supported-schema admission report](P2A-T02-R3-SUPPORTED-SCHEMA-ADMISSION-HA
 
 The owner previously confirmed zero configured repository webhooks and the removal of Emergent.sh. GitHub reported zero workflows, environments, deployments and rulesets. HTTP 403 remains a permission limitation for webhook listing and Actions permissions. See the [publication preflight](evidence/P2A-T02-R3/PUBLICATION-PREFLIGHT.md).
 
-Full F14 and F15 acceptance remain pending. Technical review and implementation owner approval remain pending. P2A-T03, P2A-T04 and subsequent tasks, production migration, merge, release and deployment remain unauthorized.
+Full F14 and F15 acceptance remain pending. The owner later approved T02 for development and authorized T03 R1 only. P2A-T04 and subsequent tasks, production migration, merge, release and deployment remain unauthorized.
+
+
+## P2A-T03 R1
+
+The [T03 report](P2A-T03-R1-IMMUTABLE-SNAPSHOT-DURABLE-WRITE-INTENT.md) records the state machine, migration, frozen business output and synthetic regression. The original Blueprint PDF was unavailable. The owner authorized the supplied T03 requirements, approved reports and tracker to govern this task. F14-07 retains mandatory T07 integration. F15-02 retains mandatory T04/T07 destination validation. Full F14 and F15 acceptance remain pending. All preceding deferrals and mandatory Phase 3 cost validation remain in force.
+
+### Mandatory Phase 7 cutover
+
+Stop acquisition and settle started workers and outstanding remote operations. Inventory pending transactions and establish historical outcomes using reliable evidence. Verify the absence of unresolved or potentially outstanding historical writes, a consistent database backup, and the migration and rollback prerequisites. A zero pending count alone is insufficient. Keep affected destinations blocked from unrestricted production writes while any prerequisite is unverified.
+
+Technical review and implementation owner approval remain pending. P2A-T04, Phase 2B, subsequent tasks, production migration, merge, release and deployment remain unauthorized.

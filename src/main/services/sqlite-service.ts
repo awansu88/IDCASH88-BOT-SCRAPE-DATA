@@ -2,6 +2,7 @@ import { assertDestination, assertVerifiedDestination, type ExportDestination } 
 import Database from 'better-sqlite3';
 import { Transaction } from '../../types/transaction';
 import { AppDirectoryManager } from './app-directory-manager';
+import { DurableExportHold, DurableExportStore } from './durable-export-store';
 import { DatabaseMigration } from './database-migration';
 import { getLogger } from './logger-service';
 import { formatDateTime } from '../../utils/date-utils';
@@ -22,6 +23,7 @@ export class SQLiteService {
     this.pendingExportCountStatement = null;
     this.db = new Database(dbPath);
     this.db.pragma('journal_mode = WAL');
+    this.db.pragma('foreign_keys = ON');
     
     const migration = new DatabaseMigration(this.db);
     try { await migration.migrate(); }
@@ -103,27 +105,50 @@ export class SQLiteService {
       INSERT INTO transactions (
         transaction_fingerprint, user_id, account_number, amount,
         process_date, filter_profile, export_status, created_at,
-        spreadsheet_id, worksheet_id, worksheet_title, binding_version
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        spreadsheet_id, worksheet_id, worksheet_title, binding_version, panel_created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(transaction_fingerprint) DO NOTHING
     `);
     }
-    const result = this.claimTransactionStatement.run(
-      transaction.transactionFingerprint,
-      transaction.userName,
-      transaction.accountNumber,
-      transaction.amount,
-      transaction.processDate,
-      transaction.filterProfile,
-      transaction.exportStatus,
-      formatDateTime(new Date()),
-      destination?.spreadsheetId ?? null, destination?.worksheetId ?? null,
-      destination?.worksheetTitle ?? null, destination?.bindingVersion ?? null
-    );
-
-    return result.changes === 1;
+    const statement = this.claimTransactionStatement;
+    const accept = () => {
+      const result = statement.run(
+        transaction.transactionFingerprint,
+        transaction.userName,
+        transaction.accountNumber,
+        transaction.amount,
+        transaction.processDate,
+        transaction.filterProfile,
+        transaction.exportStatus,
+        formatDateTime(new Date()),
+        destination?.spreadsheetId ?? null, destination?.worksheetId ?? null,
+        destination?.worksheetTitle ?? null, destination?.bindingVersion ?? null, transaction.createdAt || null
+      );
+      if (result.changes && this.requireDestination && destination && transaction.exportStatus === 'pending') {
+        this.durableExport().snapshot(transaction, destination);
+      }
+      return result.changes === 1;
+    };
+    return this.requireDestination ? this.db.transaction(accept)() : accept();
   }
   
+  usesDurableExport(): boolean { return this.requireDestination; }
+
+  durableExport(): DurableExportStore {
+    if (!this.db) throw new Error('Database not initialized');
+    return new DurableExportStore(this.db);
+  }
+
+  assertBackupRestoreSafe(): void {
+    if (!this.requireDestination) return;
+    if (!this.db || this.db.prepare(`SELECT 1 FROM transactions WHERE export_status='pending'
+      UNION ALL SELECT 1 FROM export_snapshots LIMIT 1`).get()) throw new DurableExportHold();
+  }
+
+  assertHistoricalExportClear(): void {
+    if (this.requireDestination && this.durableExport().hasHistoricalPending()) throw new DurableExportHold();
+  }
+
   assertPendingDestination(destination: ExportDestination): void {
     assertDestination(destination);
     if (!this.db) throw new Error('Database not initialized');
@@ -161,7 +186,7 @@ export class SQLiteService {
 
   async updateExportStatus(fingerprints: string[], status: 'pending' | 'exported' | 'failed', destination?: ExportDestination): Promise<void> {
     if (!this.db) throw new Error('Database not initialized');
-    
+    if (this.requireDestination) throw new DurableExportHold();
     if (destination) assertDestination(destination);
     const updateStmt = this.db.prepare(`
       UPDATE transactions SET export_status = ?, exported_at = ?
@@ -314,12 +339,8 @@ export class SQLiteService {
       depositType: '',
       agent: '',
       processDate: row.process_date,
-      // The SQLite schema pre-dates iter-9 and does not store Created At;
-      // preserving the schema is required. For retry-queue rows that
-      // survived a restart, GoogleSheetsService.formatRow falls back to
-      // processDate when createdAt is empty (see the operator-facing
-      // TIME STAMP contract).
-      createdAt: '',
+      // Durable export selects Process Date independently of captured panel metadata.
+      createdAt: this.requireDestination ? row.panel_created_at ?? '' : '',
       transactionFingerprint: row.transaction_fingerprint,
       filterProfile: row.filter_profile,
       exportStatus: row.export_status
