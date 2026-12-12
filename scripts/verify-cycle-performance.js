@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { frozen, reviewed } = require('./support/p1-t01-r2/integrity');
-const { verifyLifecycleCandidate, verifyCoordinator } = require('./support/p2a-t05/integrity');
+const { verifyLifecycleCandidate, verifyCoordinator } = require('./support/p2a-t06/integrity');
 const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
 
 (async () => {
@@ -26,7 +26,7 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
     ]) {
       assert(actual.includes(from));
       assert.throws(() => verifyLifecycleCandidate(root, file, frozen, actual.replace(from, to), hash),
-        /Unexpected protected source outside the exact P2A-T0[12345](?: R2)? candidate/);
+        /Unexpected protected source outside the exact P2A-T0[123456](?: R2)? candidate/);
     }
     assert.throws(() => verifyLifecycleCandidate(root, 'src/main/tray-manager.ts', frozen, '', hash), /Unregistered/);
     console.log('PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected');
@@ -44,7 +44,7 @@ const { parity, systemAndFaults } = require('./support/p1-t03/cycle-tests');
       const source = fs.readFileSync(path.join(root, protectedFile), 'utf8');
       assert(source.includes(from));
       assert.throws(() => verifyLifecycleCandidate(root, protectedFile, reference, source.replace(from, to)),
-        /Unexpected protected source outside the exact P2A-T0[12345](?: R2)? candidate/);
+        /Unexpected protected source outside the exact P2A-T0[123456](?: R2)? candidate/);
     }
     console.log('PASS lifecycle integrity: write admission, ambiguous HOLD, awaited append and EXIT settlement mutations rejected');
     const coordinator = fs.readFileSync(path.join(root, 'src/main/services/monitoring-lifecycle.ts'), 'utf8');

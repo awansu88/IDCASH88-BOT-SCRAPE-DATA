@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { frozen, reviewed } = require('../p1-t01-r2/integrity');
-const { verifyLifecycleCandidate } = require('../p2a-t05/integrity');
+const { verifyLifecycleCandidate } = require('../p2a-t06/integrity');
 
 module.exports = function mutations(root) {
   const services = 'src/main/services/';
@@ -20,7 +20,7 @@ module.exports = function mutations(root) {
     const verify = verifyLifecycleCandidate;
     verify(root, file, reference, actual, expected);
     assert.throws(() => verify(root, file, reference, actual.replace(before, after), expected),
-      /Unexpected protected source outside the exact P2A-T0[12345](?: R2)? candidate/);
+      /Unexpected protected source outside the exact P2A-T0[123456](?: R2)? candidate/);
   }
   console.log('PASS export integrity: 5 mutations rejected (payload, marker, await, API failure category, trigger)');
 };

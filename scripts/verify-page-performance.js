@@ -344,6 +344,10 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
         sqlite.durableExport().prepare(verified, 2, await sqlite.getPendingExports(verified));
         sheets.isConnected = () => false;
         sheets.getLatestExportedKeyId = async () => 'SYNTHETIC';
+        sheets.readResumeMarker = async () => {
+          trace.push(['forbidden-marker-read']);
+          return { state: 'confirmed', keyId: 'ABCDEF01' };
+        };
         const resolve = engine.resolveResumeMarker.bind(engine);
         engine.resolveResumeMarker = async () => {
           sheets.isConnected = () => true;

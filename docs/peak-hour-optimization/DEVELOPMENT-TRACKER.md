@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T05 R1 TECHNICAL REVIEW |
+| 2A | ACTIVE — P2A-T06 R1 TECHNICAL REVIEW |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -34,10 +34,11 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P2A-T03 R1 | Historical independent verdict CORRECTION REQUIRED with 26 MET and 10 PARTIALLY MET. Six R1 candidate exceptions and final implementation approval remain pending. |
 | P2A-T03 R2 | Owner approved cumulative T03 R1/R2 for development, including 13 T03 controlled exceptions and 43 total artifacts. Original T03 acceptance 32 MET / 4 PARTIALLY MET and R2 checklist 22/22 MET. F19-04, F19-07, F19-08, F19-09 and F19-10 closed in tested scope. |
 | P2A-T04 R1 | Sheets client isolation, numeric transport and owner-approved Option B whole-import atomicity. Owner-approved for development at `0fffe63892a8ee9e8da82fd4fe313085db2a7e83`. |
-| P2A-T05 R1 | Local maintenance interlock, backup and restore submitted for technical review. Four cumulative source exceptions await review. |
+| P2A-T05 R1 | Owner-approved for development at `4166f7900be5772cc72959bc30cd28a7e5e58720`. |
+| P2A-T06 R1 | Typed resume resolution and three candidate patches submitted for technical review. Owner approval pending. |
 | Controlled Cutover & Evidence-Based Recovery | Owner-approved Option C. Bound historical pending rows without reliable send evidence hold the affected destination. Key absence, key membership and a newly prepared snapshot are insufficient proof. Mandatory Phase 7 release gate. |
 | Retained P2A-T02 deferrals | R2-C10 / F15-07 PARTIALLY MET, mandatory at T04/T07. R2-C14 / F15-06 PARTIALLY MET, mandatory at T07. Actual process-interrupted migration UNVERIFIED, mandatory at T07. |
-| Retained F15 dependencies | F15-02 partially met in T03 numeric transport fixtures. Mandatory T04/T07 closure remains. F15-04 mandatory at T05. F15-05 mandatory at T06. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
+| Retained F15 dependencies | F15-02 partially met in T03 numeric transport fixtures. Mandatory T04/T07 closure remains. F15-04 has isolated T05 evidence. F15-05 has isolated T06 evidence pending review. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
 | Historical deferred acceptance | P1-T01 AC-04, P1-T02 AC-10, P1-T03 AC-11 and AC-13 closed in the tested scope. |
 | Phase 3 performance debt | P1-02 OPEN, P1-21 PARTIAL and P1-T04 AC-28 NOT MET. Mandatory revalidation in Phase 3. Proposed enabled overhead target remains at most 5%. Diagnostics default OFF. |
 | P1-02 | OPEN — R2 matched core all-ON overhead +11.24%, versus +19.17% matched R1. Four of eleven R2 workloads were within 5%. |
@@ -52,7 +53,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
 | P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | P2A-T06 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
+| Future work | P2A-T07 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -225,3 +226,15 @@ Review baseline `0fffe63892a8ee9e8da82fd4fe313085db2a7e83` on `perf/peak-hour-op
 - F15-04 and F19-05 have isolated local evidence only. T07 integration, native Windows file locking, storage power loss, remote destination identity and all existing release gates remain open. No production access, publication, merge, release or deployment. Technical review and owner approval pending.
 
 Local validation passed on Linux with synthetic fixtures. `npm test` completed the build, renderer typecheck and 35/35 groups. The T04 `--candidate` run passed all seven groups. Frozen three-way `--require-frozen --integration` parity passed. The extended maintenance fixture also verified full restoration into a fresh data directory with a relocated credential and byte-equivalent durable records. No native Windows or production validation was performed.
+
+## P2A-T06 R1 — Typed resume resolution
+
+Development baseline `4166f7900be5772cc72959bc30cd28a7e5e58720` on `perf/peak-hour-optimization-v1` for Draft PR #24. The original Blueprint 1.2 PDF remained unavailable. The supplied task and approved development records govern this review.
+
+- [Typed resolution](../../src/main/services/resume-marker.ts) distinguishes missing, invalid, unavailable and confirmed values. Confirmed means a canonical eight-character uppercase hexadecimal KEY_ID from the selected source. It does not establish that a particular transaction was sent. The historical global key remains isolated and compatibility mode retains its earlier behavior.
+- Strict startup completes durable recovery first. It then compares the verified worksheet's column D with the scoped SQLite row. Matching IDs or two missing values allow startup. A confirmed remote ID can seed an absent row by insert only. A changed local row, disagreement, malformed value or unavailable read fails startup without synchronizing the marker. This check does not reverse earlier durable finalization. The duplicate scanner and export settlement rules are unchanged.
+- Maintenance requires a current verified client matching the committed spreadsheet and credential. Until that context exists, marker health is unavailable and edits are blocked. Set validates the KEY_ID format locally. Reset removes only that destination's cache row. Neither action verifies remote membership. The existing lifecycle reservation and an immediate SQLite transaction protect edits. Pending rows or active intents anywhere block changes. Evidence validation and readback precede commit. Diagnostic reports show state only.
+- [Marker fixtures](../../scripts/support/p2a-t06/marker-tests.js) and [maintenance tests](../../scripts/verify-maintenance-interlock.js) cover worksheet zero, legacy and sibling isolation, wrong credentials and spreadsheet, malformed text and BLOBs, interrupted reset, changed rows, conflicting sources and PREPARED / UNRESOLVED evidence. The T03 R2 startup mutant now detects the premature read and checks that the independent transaction guard still blocks advancement. [T06 integrity checks](../../scripts/support/p2a-t06/integrity.js) replay the T05 chain before applying the three pinned service patches.
+- F15-05 remains subject to technical review and integrated T07 validation. No live Sheets, native Windows or power-loss evidence was collected. All earlier open findings and gates remain, including T03 AC-19/25/26/28, full F14/F15, F19 integration, Phase 2C and Phase 3 performance measurement, default-OFF diagnostics, the proposed 5% target, Option C and mandatory Phase 7 controlled cutover. No production access, merge, release or deployment.
+
+Linux validation with temporary SQLite databases and synthetic fixtures passed. `npm test` completed the build, renderer typecheck and 35/35 groups including the T06 cases. The T04 `--candidate` run passed 7/7 groups. Formal `--require-frozen --integration` three-way parity passed with clean checkouts of `19c3114` and `86e26d4`.

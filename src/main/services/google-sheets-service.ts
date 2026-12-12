@@ -1,3 +1,4 @@
+import { parseMarker, type ResumeMarker } from './resume-marker';
 import { digestConfigurationBytes } from './configuration-generation';
 import { DurableExportHold, type ExportIntent, type ExportPayload } from './durable-export-store';
 import { DestinationAdmissionError, discoverDestination, sameDestination, type ExportDestination } from './export-destination';
@@ -313,8 +314,28 @@ export class GoogleSheetsService {
    * called at startup and after Sheets writes to keep the SQLite Resume
    * Marker in sync.
    *
-   * Returns null when column D holds only the header row (or is empty).
+   * An empty column is distinct from a failed read or malformed KEY_ID.
    */
+  async readResumeMarker(destination: ExportDestination): Promise<ResumeMarker> {
+    try {
+      return await this.withExportContext(destination, async (): Promise<ResumeMarker> => {
+        const rows = await this.readExportGrid(destination, 2, 'FORMATTED_VALUE', 'key', undefined, true);
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].length > 1) return { state: 'invalid' };
+          if (rows[i].length && rows[i][0] !== '') return parseMarker(rows[i][0]);
+        }
+        return { state: 'missing' };
+      });
+    } catch { return { state: 'unavailable' }; }
+  }
+
+  localDestination(spreadsheetId: string, credentialDigest?: string): ExportDestination {
+    const context = this.context;
+    if (!context || !credentialDigest || context.credentialGeneration !== credentialDigest
+      || context.destination.spreadsheetId !== spreadsheetId) throw new Error('Verified resume destination unavailable');
+    return this.requireContext(context.destination).destination;
+  }
+
   async getLatestExportedKeyId(destination?: ExportDestination): Promise<string | null> {
     if (destination) {
       try {

@@ -4,7 +4,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { frozen, reviewed } = require('../p1-t01-r2/integrity');
-const { approved, patches, verifyLifecycleCandidate } = require('../p2a-t05/integrity');
+const { approved, patches, verifyLifecycleCandidate } = require('../p2a-t06/integrity');
 
 module.exports = function sourceChecks(root) {
   const git = (...args) => execFileSync('git', args, { cwd: root });
@@ -26,7 +26,7 @@ module.exports = function sourceChecks(root) {
     const expected = engine ? '7c0c61f9c33062a9c4e30e373d34ef09318add6f910adbb467792a458c63e1d7' : undefined;
     const actual = fs.readFileSync(path.join(root, file), 'utf8');
     verifyLifecycleCandidate(root, file, reference, actual, expected);
-    assert.throws(() => verifyLifecycleCandidate(root, file, reference, actual + '\n', expected), /exact P2A-T0[45]/);
+    assert.throws(() => verifyLifecycleCandidate(root, file, reference, actual + '\n', expected), /exact P2A-T0[456]/);
   }
   console.log('PASS T04 exact source chains, 43 preserved artifacts, lockfile and five protected module digests');
 };

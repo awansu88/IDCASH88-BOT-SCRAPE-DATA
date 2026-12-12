@@ -80,6 +80,9 @@ async function run(directory, reproduce = false) {
   });
   if (reproduce) console.log('R1 skipped startup: ready=' + (startup.business.failure === undefined) + ' marker=' + Boolean(startup.business.marker));
   else {
+    const noPrematureRead = result => assert(!result.business.trace.some(([event]) => event === 'forbidden-marker-read'),
+      'premature marker read');
+    noPrematureRead(startup);
     assert(startup.business.failure);
     assert.equal(startup.business.marker, null);
     assert.equal(startup.business.rows[0].export_status, 'pending');
@@ -149,10 +152,12 @@ async function run(directory, reproduce = false) {
     exports.MonitoringEngine = isolated.exports.MonitoringEngine;
     try {
       const mutant = await exercise(path.join(directory, 'mutated-startup'), current, { ...options, r2SkippedStartup: true });
-      assert.throws(() => assert(mutant.business.failure), /falsy/);
-      assert(mutant.business.marker);
+      assert.throws(() => noPrematureRead(mutant), /premature marker read/);
+      assert(mutant.business.failure);
+      assert.equal(mutant.business.marker, null);
+      assert.equal(mutant.business.rows[0].export_status, 'pending');
     } finally { exports.MonitoringEngine = original; }
-    console.log('PASS R2 compiled startup-gate bypass permits forbidden marker advancement and fails the safety assertion');
+    console.log('PASS R2 compiled startup-gate bypass detected at forbidden read, T06 independently blocks advancement');
   }
 }
 

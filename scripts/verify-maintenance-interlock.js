@@ -26,11 +26,12 @@ const config = new ConfigManager(dirs);
 const lifecycle = new MonitoringLifecycle();
 const engine = { getState: () => 'IDLE', setStateChangeCallback() {}, setStatsUpdateCallback() {},
   runExclusive: fn => lifecycle.claimExclusive(fn) };
-const maintenance = new MaintenanceService(dirs, sqlite, config, {}, {}, engine);
+const destination = discoverDestination('synthetic', { spreadsheetId: 'synthetic', sheets: [{ properties: { title: 'MASTER', sheetId: 0 } }] });
+const maintenance = new MaintenanceService(dirs, sqlite, config, { localDestination: () => destination }, {}, engine);
 registerIPCHandlers({ monitoringEngine: engine, maintenanceService: maintenance, configManager: config, appDirManager: dirs });
 
 async function run() {
-  const { verifyLifecycleCandidate } = require('./support/p2a-t05/integrity');
+  const { verifyLifecycleCandidate } = require('./support/p2a-t06/integrity');
   const index = 'src/main/index.ts';
   const source = fs.readFileSync(path.join(__dirname, '..', index), 'utf8');
   verifyLifecycleCandidate(path.resolve(__dirname, '..'), index, 'a45323b775ce6a416c1c6459c18053a95333c6dc', source);
@@ -48,6 +49,7 @@ async function run() {
   }
   config.commitConfiguration({ googleSheets: { spreadsheetId: 'synthetic', worksheetName: 'MASTER',
     credentialJsonPath: 'unused' } }, undefined, Buffer.from('{"client_email":"fixture","private_key":"synthetic"}'));
+  await require('./support/p2a-t06/marker-tests')(sqlite, destination, maintenance, call);
   const backup = sqlite.getDb().backup;
   sqlite.getDb().backup = async () => { throw new Error('injected'); };
   try {
@@ -66,13 +68,13 @@ async function run() {
   assert(result.success, result.error);
   const full = result.data.path;
   const dbOnly = (await maintenance.createBackup('db-only')).path;
-  await maintenance.setResumeMarker('original');
+  await maintenance.setResumeMarker('ABCDEF01');
   const changed = { ...config.loadConfiguration().appConfig, panelUrl: 'changed' };
   config.commitConfiguration({ appConfig: changed });
   await assert.rejects(maintenance.restoreBackup(dbOnly));
   const original = config.loadConfiguration().revision;
   const unchanged = async () => {
-    assert.equal(await maintenance.getResumeMarker(), 'original');
+    assert.equal(await maintenance.getResumeMarker(), 'ABCDEF01');
     assert.equal(config.loadConfiguration().revision, original);
   };
   const key = path.join(full, 'config', 'credential.json');
@@ -122,11 +124,18 @@ async function run() {
   await maintenance.restoreBackup(legacy);
   await sqlite.initialize();
   assert.equal(sqlite.getDb().prepare('SELECT version FROM schema_version').get().version, 3);
-  const destination = discoverDestination('synthetic', { spreadsheetId: 'synthetic',
-    sheets: [{ properties: { title: 'MASTER', sheetId: 0 } }] });
   await sqlite.claimTransaction({ userName: 'fixture', exportStatus: 'pending', accountNumber: '0', amount: 1, processDate: '2001-01-01 00:00:00',
     createdAt: '2001-01-01 00:00:00', filterProfile: 'test', transactionFingerprint: 'a'.repeat(40) }, destination);
-  sqlite.durableExport().prepare(destination, 2, await sqlite.getPendingExports(destination));
+  const intent = sqlite.durableExport().prepare(destination, 2, await sqlite.getPendingExports(destination));
+  for (const state of ['PREPARED', 'UNRESOLVED']) {
+    if (state === 'UNRESOLVED') sqlite.durableExport().transition(intent.id, state);
+    const evidence = () => ['app_state','transactions','export_snapshots','export_intents','export_intent_rows']
+      .map(table => sqlite.getDb().prepare('SELECT * FROM ' + table).all());
+    const before = evidence();
+    await assert.rejects(maintenance.setResumeMarker('ABCDEF01'), /Unresolved/);
+    await assert.rejects(maintenance.resetResumeMarker(), /Unresolved/);
+    assert.deepEqual(evidence(), before);
+  }
   sqlite.getDb().exec(`INSERT INTO transactions(transaction_fingerprint,user_id,account_number,amount,process_date,filter_profile,export_status)
     VALUES ('old','u','n',1,'2000-01-01','p','exported'),('pending','u','n',1,'2000-01-01','p','pending')`);
   assert.equal((await maintenance.cleanupPreview(30)).transactionsToDelete, 1);
