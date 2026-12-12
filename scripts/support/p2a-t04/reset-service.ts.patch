@@ -1,0 +1,49 @@
+diff --git a/src/main/services/reset-service.ts b/src/main/services/reset-service.ts
+index 39724eb..055826f 100644
+--- a/src/main/services/reset-service.ts
++++ b/src/main/services/reset-service.ts
+@@ -117,13 +117,8 @@ export class ResetService {
+   }
+   async resetLocalConfig(): Promise<ResetResult> {
+     const removed: string[] = [];
+-    // Overwrite the app config file with defaults, preserving the
+-    // filter-profiles.json + google-sheets.json + database completely.
+-    const cfgPath = this.appDirManager.getAppConfigPath();
+-    if (fs.existsSync(cfgPath)) {
+-      fs.writeFileSync(cfgPath, JSON.stringify(DEFAULT_CONFIG, null, 2), 'utf8');
+-      removed.push(`${cfgPath} (reset to defaults)`);
+-    }
++    await this.configManager.saveAppConfig({ version: '1.0.0', ...DEFAULT_CONFIG });
++    removed.push('App configuration reset to defaults');
+     this.safeDelete(this.appDirManager.getUiStatePath(), removed);
+     return {
+       scope: 'local-config',
+@@ -136,22 +131,15 @@ export class ResetService {
+   // ---------- ADVANCED reset ----------
+   async resetFull(opts: { keepFilterProfiles: boolean; keepGoogleConfig: boolean }): Promise<ResetResult> {
+     const removed: string[] = [];
+-    // App config -> defaults
+-    fs.writeFileSync(this.appDirManager.getAppConfigPath(), JSON.stringify(DEFAULT_CONFIG, null, 2), 'utf8');
+-    removed.push(`${this.appDirManager.getAppConfigPath()} (defaults)`);
+-    // UI state
++    this.configManager.commitConfiguration({
++      appConfig: { version: '1.0.0', ...DEFAULT_CONFIG },
++      ...(!opts.keepFilterProfiles && { filterProfiles: [] }),
++      ...(!opts.keepGoogleConfig && { googleSheets: null }),
++    });
++    removed.push('App configuration reset to defaults');
+     this.safeDelete(this.appDirManager.getUiStatePath(), removed);
+-    // Cached options
+     this.safeDelete(this.appDirManager.getFilterOptionsCachePath(), removed);
+-    // Panel session
+     this.safeDelete(this.appDirManager.getBrowserProfilePath(), removed);
+-    // Optional wipes
+-    if (!opts.keepFilterProfiles) {
+-      this.safeDelete(this.appDirManager.getFilterProfilesPath(), removed);
+-    }
+-    if (!opts.keepGoogleConfig) {
+-      this.safeDelete(this.appDirManager.getGoogleSheetsConfigPath(), removed);
+-    }
+     // NEVER TOUCH:
+     //   - monitoring.db (or its -wal / -shm sidecars)
+     //   - credentials/google-service-account.json (unless keepGoogleConfig=false)

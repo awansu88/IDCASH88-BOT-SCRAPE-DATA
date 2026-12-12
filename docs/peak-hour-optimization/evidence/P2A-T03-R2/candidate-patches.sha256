@@ -1,0 +1,7 @@
+b838adce76af63a77d8337dc4ace9f4a75681d881a86ffb76b73bed5bc2dd9b6  scripts/support/p2a-t03-r2/database-migration.ts.patch
+1f6e5f2960dddbef94ac506b8fe8db5146f693af166f77747cdfe6a5bd30252a  scripts/support/p2a-t03-r2/durable-export-store.ts.patch
+0862e07013a5546b3f27a8d461158cd2892be946f4a13e6dd1f76ed66f7d455f  scripts/support/p2a-t03-r2/export-performance.ts.patch
+bb36719b721885e4dccabe3712288961813a28bf779d044dca7a053dbf506355  scripts/support/p2a-t03-r2/google-sheets-service.ts.patch
+7975167da10819e2894aa357a8aa7919af4d78a9dabafbd4ac4eb440005238f8  scripts/support/p2a-t03-r2/ipc-handlers.ts.patch
+daf68f77389edf0f304f3bfe8795215536dba4f4f6e8593448fcb448c3d78ab0  scripts/support/p2a-t03-r2/monitoring-engine.ts.patch
+e1a2d2ce4d80926ad84cf6d94d0b55fb2f9e34a306af0e2e8e60be55a4061832  scripts/support/p2a-t03-r2/pending-export-recovery.ts.patch

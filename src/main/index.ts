@@ -1,10 +1,13 @@
+import { restoreJournal } from './services/restore-journal';
+import { createCyclePerformance, type CyclePerformance } from './diagnostics/cycle-performance';
+import { createExportPerformance, type ExportPerformance } from './diagnostics/export-performance';
 import { app, BrowserWindow, Menu } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { WindowManager } from './window-manager';
 import { TrayManager } from './tray-manager';
 import { AppDirectoryManager } from './services/app-directory-manager';
-import { initializeLogger } from './services/logger-service';
+import { initializeLogger, getLogger } from './services/logger-service';
 import { ConfigManager } from './services/config-manager';
 import { SQLiteService } from './services/sqlite-service';
 import { PlaywrightService } from './services/playwright-service';
@@ -13,6 +16,7 @@ import { FilterManager } from './services/filter-manager';
 import { TransactionValidator } from './services/transaction-validator';
 import { FingerprintGenerator } from './services/fingerprint-generator';
 import { MonitoringEngine } from './services/monitoring-engine';
+import { createPagePerformance, observe, type PagePerformance } from './diagnostics/page-performance';
 import { MaintenanceService } from './services/maintenance-service';
 import { ResetService } from './services/reset-service';
 import { registerIPCHandlers } from './ipc-handlers';
@@ -68,9 +72,16 @@ if (!gotTheLock) {
 
 let windowManager: WindowManager;
 let trayManager: TrayManager;
+let activeMonitoring: MonitoringEngine | undefined;
+let quitSettlement: Promise<void> | undefined;
+let quitApproved = false;
+let pagePerformance: PagePerformance | undefined;
+let exportPerformance: ExportPerformance | undefined;
+let cyclePerformance: CyclePerformance | undefined;
 
 async function initializeApp() {
   const appDirManager = new AppDirectoryManager();
+  restoreJournal(appDirManager).recover();
   const logger = initializeLogger(appDirManager.getLogsDir());
 
   // PATCH 12 — Desktop UI Polish (Patch 6). Remove the default Electron
@@ -104,7 +115,7 @@ async function initializeApp() {
   }
 
   const configManager = new ConfigManager(appDirManager);
-  const sqliteService = new SQLiteService(appDirManager);
+  const sqliteService = new SQLiteService(appDirManager, true);
   const playwrightService = new PlaywrightService(appDirManager);
   const googleSheetsService = new GoogleSheetsService(appDirManager);
   const filterManager = new FilterManager(configManager);
@@ -125,9 +136,15 @@ async function initializeApp() {
     logger.warn(`Could not apply diagnostic-logging preference on boot: ${e?.message || e}`);
   }
   
+  pagePerformance = createPagePerformance(process.env.IDCASH88_PAGE_PERFORMANCE,
+    appDirManager.getLogsDir(), message => logger.warn(message));
+  exportPerformance = createExportPerformance(process.env.IDCASH88_EXPORT_PERFORMANCE,
+    appDirManager.getLogsDir(), message => logger.warn(message));
+  cyclePerformance = createCyclePerformance(process.env.IDCASH88_CYCLE_PERFORMANCE,
+    appDirManager.getLogsDir(), message => logger.warn(message));
   const monitoringEngine = new MonitoringEngine(
     playwrightService, filterManager, validator, fingerprintGen,
-    sqliteService, googleSheetsService, configManager
+    sqliteService, googleSheetsService, configManager, undefined, pagePerformance, exportPerformance, cyclePerformance, true
   );
   
   await monitoringEngine.initialize();
@@ -160,6 +177,7 @@ async function initializeApp() {
     windowManager.sendToRenderer('log:entry', entry);
   });
   
+  activeMonitoring = monitoringEngine;
   trayManager = new TrayManager(windowManager);
   trayManager.createTray();
   
@@ -201,6 +219,20 @@ app.on('activate', () => {
   }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', event => {
+  if (activeMonitoring && !quitApproved) {
+    event.preventDefault();
+    quitSettlement ??= activeMonitoring.stopMonitoring(true).then(() => {
+      quitApproved = true;
+      app.quit();
+    }).catch(() => {
+      getLogger().warn('Application exit deferred because monitoring has not settled.');
+    }).finally(() => { quitSettlement = undefined; });
+    return;
+  }
+  const diagnostics = pagePerformance;
+  if (diagnostics) observe(() => diagnostics.sink.discard());
+  if (exportPerformance) observe(() => exportPerformance?.sink.discard());
+  if (cyclePerformance) observe(() => cyclePerformance?.close());
   (global as any).isQuitting = true;
 });

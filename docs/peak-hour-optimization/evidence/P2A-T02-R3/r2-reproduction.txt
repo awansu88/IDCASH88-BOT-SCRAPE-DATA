@@ -1,0 +1,9 @@
+R2 mandatory column: initialization accepted; valid operation rejected
+R2 restrictive CHECK: initialization accepted; valid operation rejected
+R2 extra UNIQUE: initialization accepted; valid operation rejected
+R2 rejecting trigger: initialization accepted; valid operation rejected
+R2 modifying trigger: initialization accepted; valid claim changed
+R2 metadata CHECK: initialization accepted; valid operation rejected
+R2 metadata UNIQUE: initialization accepted; valid operation rejected
+R2 generated column: initialization accepted; valid claim preserved
+R2 expression index: initialization accepted; valid operation rejected

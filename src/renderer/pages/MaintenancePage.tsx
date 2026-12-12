@@ -139,7 +139,7 @@ const MaintenancePage: React.FC = () => {
               <InfoRow label="WAL Size">{kb(health.walSize)}</InfoRow>
               <InfoRow label="Total Transactions"><span data-testid="db-total-tx">{(health.totalTransactions || 0).toLocaleString()}</span></InfoRow>
               <InfoRow label="Total Fingerprints"><span data-testid="db-total-fp">{(health.totalFingerprints || 0).toLocaleString()}</span></InfoRow>
-              <InfoRow label="Resume Marker"><span className="font-mono text-[11px]">{health.resumeMarker || '—'}</span></InfoRow>
+              <InfoRow label="Resume Marker"><span className="font-mono text-[11px]">{health.resumeMarker || health.resumeState}</span></InfoRow>
               <InfoRow label="Last VACUUM">{health.lastVacuumAt ? new Date(health.lastVacuumAt).toLocaleString() : '—'}</InfoRow>
               <InfoRow label="Last Backup">{health.lastBackupAt ? new Date(health.lastBackupAt).toLocaleString() : '—'}</InfoRow>
               <InfoRow label="Integrity"><span className="font-mono">{health.integrity}</span></InfoRow>
@@ -173,7 +173,7 @@ const MaintenancePage: React.FC = () => {
                   data-testid="cleanup-execute"
                   onClick={() => askConfirm({
                     title: `Delete ${cleanupPreview.transactionsToDelete.toLocaleString()} transactions?`,
-                    description: `Rows older than ${cleanupPreview.cutoffDate} will be removed. VACUUM will run automatically after cleanup.`,
+                    description: `Only exported rows older than ${cleanupPreview.cutoffDate} without protected snapshots will be removed. Run VACUUM separately to reclaim space.`,
                     tone: 'danger',
                     confirmLabel: 'Delete',
                     action: () => window.electron.maintCleanupExecute(cleanupPreview.days),
@@ -195,21 +195,21 @@ const MaintenancePage: React.FC = () => {
         </InfoCard>
 
         <InfoCard title="Resume Marker" icon={<CardIcon.monitoring />} testId="card-resume-marker">
-          <InfoRow label="Current"><span className="font-mono text-[11px]" data-testid="resume-current">{health?.resumeMarker || '—'}</span></InfoRow>
+          <InfoRow label="Current"><span className="font-mono text-[11px]" data-testid="resume-current">{health?.resumeMarker || health?.resumeState || '—'}</span></InfoRow>
           <div className="mt-3">
             <label className="block text-[10.5px] uppercase tracking-[0.09em] text-text-muted mb-1">Override</label>
-            <input data-testid="resume-input" value={resumeInput} onChange={e => setResumeInput(e.target.value)} className="w-full h-8 text-[12px]" placeholder="e.g. 2026-01-15 14:32:10||AB12..." />
+            <input data-testid="resume-input" value={resumeInput} onChange={e => setResumeInput(e.target.value)} className="w-full h-8 text-[12px]" placeholder="8 uppercase hexadecimal characters" />
             <div className="flex gap-2 mt-2">
               <button
                 data-testid="btn-resume-set"
                 onClick={() => askConfirm({
                   title: 'Override Resume Marker?',
-                  description: 'This changes where the next monitoring cycle resumes. Do NOT use unless you understand the marker format.',
+                  description: 'Update the local marker for the verified worksheet. A mismatch with Sheets blocks startup.',
                   action: () => window.electron.maintResumeSet(resumeInput),
                   onSuccess: refreshHealth
                 })}
                 className={btnWarning}
-                disabled={!resumeInput || busy}
+                disabled={!resumeInput || busy || health?.resumeState === 'unavailable'}
               >
                 Set
               </button>
@@ -217,13 +217,13 @@ const MaintenancePage: React.FC = () => {
                 data-testid="btn-resume-reset"
                 onClick={() => askConfirm({
                   title: 'Reset Resume Marker?',
-                  description: 'Next monitoring cycle will start from the first available page. Use this for a fresh resync.',
+                  description: 'Clear the local marker for the verified worksheet. Startup will check Sheets again.',
                   tone: 'danger',
                   action: () => window.electron.maintResumeReset(),
                   onSuccess: refreshHealth
                 })}
                 className={btnDanger}
-                disabled={busy}
+                disabled={busy || health?.resumeState === 'unavailable'}
               >
                 Reset
               </button>
@@ -255,7 +255,7 @@ const MaintenancePage: React.FC = () => {
                     <button
                       onClick={() => askConfirm({
                         title: 'Restore this backup?',
-                        description: 'The database file will be replaced. Monitoring must be stopped. Application should be restarted after restore.',
+                        description: 'Stop monitoring first. Restore replaces the database and, for full backups, the configuration and credential. Restart is required afterward.',
                         tone: 'danger',
                         confirmLabel: 'Restore',
                         action: () => window.electron.maintBackupRestore(b.path),

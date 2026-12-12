@@ -1,0 +1,14 @@
+diff --git a/src/main/services/pending-export-recovery.ts b/src/main/services/pending-export-recovery.ts
+index 876b27f..06f42c0 100644
+--- a/src/main/services/pending-export-recovery.ts
++++ b/src/main/services/pending-export-recovery.ts
+@@ -58,7 +58,8 @@ export class PendingExportRecovery {
+   private async drain(batchSize: number, admission?: WriteAdmission, destination?: ExportDestination): Promise<PendingRecoveryResult> {
+     if (this.sqliteService.usesDurableExport?.()) {
+       if (!destination) throw new DurableExportHold();
+-      return this.drainDurably(batchSize, admission, destination);
++      return this.googleSheetsService.withExportContext(destination,
++        () => this.drainDurably(batchSize, admission, destination));
+     }
+     const startedAt = this.now();
+     const logger = getLogger();

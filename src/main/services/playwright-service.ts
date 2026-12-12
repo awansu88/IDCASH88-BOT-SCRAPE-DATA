@@ -211,7 +211,7 @@ export class PlaywrightService {
     }
   }
   
-  async applyFilter(filter: { agent?: string; depositType?: string; name?: string; }, options: { manualDateMode?: boolean } = {}): Promise<void> {
+  async applyFilter(filter: { agent?: string; depositType?: string; name?: string; }, options: { manualDateMode?: boolean; shouldStop?: () => boolean } = {}): Promise<void> {
     if (!this.page) throw new Error('Browser not launched');
     
     const logger = getLogger();
@@ -358,6 +358,7 @@ export class PlaywrightService {
       }
       
       // Step 4: submit search and wait for the deposit table to (re)render.
+      if (options.shouldStop?.()) return;
       await this.page.click(SELECTORS.FILTER.SEARCH_BUTTON);
       logger.info('Waiting search result…');
       

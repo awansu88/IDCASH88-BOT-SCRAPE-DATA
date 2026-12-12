@@ -1,0 +1,10 @@
+# Controlled review publication preflight
+
+- Verified by GitHub API before publication. The repository is public, the default branch is main, repository auto-merge is disabled, and the accessible workflows, environments, deployments and ruleset lists each had zero results. PR #24 was open and draft, targeted main and used `perf/peak-hour-optimization-v1`, with no auto-merge request.
+- Verified by Git. Remote main stayed on `19c31146655e15b4597d4c66dde920e95f14631a` and the authorized remote review branch started at `86e26d47d1ee130384129b423b523b7b8bf34e77`. Neither revision had files under `.github/workflows`. The candidate adds none. Local hooks contained sample files only.
+- Confirmed by the Project Owner in the prior accepted manual review. Repository settings showed zero repository webhooks and the owner confirmed uninstalling Emergent.sh. The ChatGPT Codex Connector is the expected integration. This manual evidence is distinct from the API checks.
+- Permission limitations. Listing repository webhooks and reading repository Actions policy each returned HTTP 403, “Resource not accessible by integration.” The accessible workflows list returned zero. External automation beyond the owner-supplied verification remains independently unverified.
+- The complete candidate diff was inspected. The only non-diagnostics production source change is the exact monitoring-engine observation patch, with predecessor and digest verification. There are no dependency, release, workflow, environment or deployment changes. No new concrete security or deployment risk was identified from the reviewed changes and accessible checks.
+- Evidence contains synthetic CSV samples, aggregate timings, status records and audit notes. The regression record omits verbose fixture fields. Checks covered sentinel values, credential-like strings, confidential paths and evidence format. No raw production fixture, executable, local database, environment file or installed dependency was staged.
+
+The review commit and final draft state are verified in the GitHub handoff. Technical review and owner approval remain pending.

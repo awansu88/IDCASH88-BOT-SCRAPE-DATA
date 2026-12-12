@@ -52,6 +52,9 @@ export interface PreRunValidation {
 }
 
 export type MonitoringState = 
+  | 'STARTING'
+  | 'STOPPING'
+  | 'HOLD'
   | 'IDLE'
   | 'LOADING_FILTERS'
   | 'SCANNING_PAGE'

@@ -1,0 +1,4 @@
+cdd4f27464487238ed80abcbfacbc3d790ba809570b87a5ada62cea5f645c9b4  scripts/support/p2a-t02-r2/database-migration.ts.patch
+87ca5b700865e0ae1e6235e36dc590e0bd601fbf4f77249a19f3c1179f2db429  scripts/support/p2a-t02-r2/google-sheets-service.ts.patch
+23386b804febd6cb582bcf16604d9bc723e42b2b73aef29c299a690debe84ecb  scripts/support/p2a-t02-r2/ipc-handlers.ts.patch
+ec0ac8f7f1d9e811a134d57ad60ec39280dcc90ef93143fa84cded74c6506e72  scripts/support/p2a-t02-r2/sqlite-service.ts.patch

@@ -1,0 +1,16 @@
+1ae4dd22745e558387983afb7704fc797eb5a333153c3fec880bcbef6e26d1ea  scripts/support/p1-t01-r2/central-ingest-service.ts.patch
+0f3798d93b2127bde9a3933fdcdaff00f9a2b9868a5456ece5a2f1586ae44599  scripts/support/p1-t01-r2/fast-http-source-adapter.ts.patch
+8e498ca5285c215d4659c914ce52011237351cb8767c7a57e0823993277b8ecf  scripts/support/p1-t01-r2/monitoring-engine.ts.patch
+3960a594d54c21d92308ba9db470b390eb61330cb3886c9e1b61d5b4da26e40f  scripts/support/p1-t02/google-sheets-service.ts.patch
+adbe7c684d6985a85e9fb9a69d837329a9351203e740da548511ef4b3b59ecbb  scripts/support/p1-t02/monitoring-engine.ts.patch
+1e8acabf10ff334d34ffa09e69e9361ad21c1de1633b814f3c77c2aa0fb91ea5  scripts/support/p1-t02/pending-export-recovery.ts.patch
+92272d156e7a5deb01db1ce9c0c7d6b19577ee274afd8034d1d2821913dbee3f  scripts/support/p1-t03/monitoring-engine.ts.patch
+a386f93c7241f328142483716555451bfb631a109e087a2f21bc6d30aa870d94  scripts/support/p1-t04/monitoring-engine.ts.patch
+f66d1bc4d405942e8210061d6ea23450e7ca767002560cffc75fd7cd51d2b6df  scripts/support/p2a-t01-r2/ipc-handlers.ts.patch
+f5387fa724c72319bdea9f28be9882d8059cbfb5e35fc070cc8c8894b15ac413  scripts/support/p2a-t01-r2/monitoring-engine.ts.patch
+5022547521428a9288d17fc4666c8474f015d75ee4ced76e1de095d7eb4b18cb  scripts/support/p2a-t01-r2/pending-export-recovery.ts.patch
+0d2ede9c94a29863f81b371fa6243c0bf3b032288f64ef7666fb348d71f971e6  scripts/support/p2a-t01/google-sheets-service.ts.patch
+55f2a3cda9e703c342197703842f0f8589e6271360a48e1e61e69f3128502f52  scripts/support/p2a-t01/ipc-handlers.ts.patch
+e68394c5b4be281b92836edf0c1465540faee6bcb5ea1d54234abba2cca09c9b  scripts/support/p2a-t01/legacy-browser-source-adapter.ts.patch
+f713d74b071a9ff7df5756eade9de34ee1fa1405c3cf00802a88c8f34e685dd6  scripts/support/p2a-t01/monitoring-engine.ts.patch
+d9ac54e1ba711276d9c33d4914902cc90ebfbb829cb4cb1798980f1cd7ae642d  scripts/support/p2a-t01/pending-export-recovery.ts.patch

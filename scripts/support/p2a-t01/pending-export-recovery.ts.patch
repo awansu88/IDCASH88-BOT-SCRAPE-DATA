@@ -1,0 +1,58 @@
+diff --git a/src/main/services/pending-export-recovery.ts b/src/main/services/pending-export-recovery.ts
+index a931398..de2b476 100644
+--- a/src/main/services/pending-export-recovery.ts
++++ b/src/main/services/pending-export-recovery.ts
+@@ -1,3 +1,4 @@
++import { WriteAdmissionClosed, type WriteAdmission } from './monitoring-lifecycle';
+ import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
+ import { observe } from '../diagnostics/page-performance';
+ import { GoogleSheetsService } from './google-sheets-service';
+@@ -35,7 +36,7 @@ export class PendingExportRecovery {
+     private now: () => number = Date.now,
+   ) {}
+ 
+-  recover(options: { force?: boolean; batchSize?: number } = {}): Promise<PendingRecoveryResult> {
++  recover(options: { force?: boolean; batchSize?: number; admission?: WriteAdmission } = {}): Promise<PendingRecoveryResult> {
+     if (this.inFlight) {
+       getLogger().info('[PENDING RECOVERY] skipped: recovery already running');
+       return Promise.resolve(this.emptyResult('RUNNING'));
+@@ -44,7 +45,7 @@ export class PendingExportRecovery {
+       return this.pendingCountResult('BACKOFF');
+     }
+ 
+-    const operation = this.drain(Math.max(1, options.batchSize || 1000));
++    const operation = this.drain(Math.max(1, options.batchSize || 1000), options.admission);
+     this.inFlight = operation;
+     operation.finally(() => {
+       if (this.inFlight === operation) this.inFlight = null;
+@@ -52,7 +53,7 @@ export class PendingExportRecovery {
+     return operation;
+   }
+ 
+-  private async drain(batchSize: number): Promise<PendingRecoveryResult> {
++  private async drain(batchSize: number, admission?: WriteAdmission): Promise<PendingRecoveryResult> {
+     const startedAt = this.now();
+     const logger = getLogger();
+     if (this.shouldStop()) return this.pendingCountResult('STOPPED');
+@@ -134,7 +135,7 @@ export class PendingExportRecovery {
+         break;
+       }
+       try {
+-        await this.googleSheetsService.appendTransactions(missing);
++        await this.googleSheetsService.appendTransactions(missing, admission);
+         result.appended += missing.length;
+         for (const transaction of missing) {
+           remoteKeyIds.add(this.keyId(transaction.transactionFingerprint));
+@@ -143,7 +144,11 @@ export class PendingExportRecovery {
+         // Keep its row-order marker state current so a later already-remote
+         // batch cannot regress the marker to the pre-append latest KEY_ID.
+         latestRemoteKeyId = this.keyId(missing[missing.length - 1].transactionFingerprint);
+-      } catch {
++      } catch (error) {
++        if (error instanceof WriteAdmissionClosed) {
++          result.skipped = 'STOPPED';
++          break;
++        }
+         result.failureClass = 'SHEETS_APPEND';
+         this.scheduleBackoff();
+         logger.warn('[PENDING RECOVERY] failure=SHEETS_APPEND stage=batch-write');

@@ -30,6 +30,9 @@ interface FilterProfileLite { id: string; name: string; priority: number; enable
 
 const stateTone = (state: string, isMonitoring: boolean): { tone: BadgeTone; label: string } => {
   if (state === 'PAUSED') return { tone: 'warning', label: 'Paused' };
+  if (state === 'STARTING') return { tone: 'info', label: 'Starting' };
+  if (state === 'STOPPING') return { tone: 'warning', label: 'Stopping' };
+  if (state === 'HOLD') return { tone: 'error', label: 'Hold' };
   if (!isMonitoring) return { tone: 'neutral', label: 'Stopped' };
   switch (state) {
     case 'IDLE':                return { tone: 'neutral', label: 'Idle' };
@@ -67,7 +70,7 @@ const MonitoringPage: React.FC = () => {
   const {
     isMonitoring, panelUrl, exportStats, browserConnected,
     googleConnected, sqliteReady, googleSheetInfo, monitoringState,
-    setPanelUrl, setIsMonitoring, setBrowserConnected
+    setPanelUrl,  setBrowserConnected
   } = useMonitoringStore();
 
   const [validationResult, setValidationResult] = useState<any>(null);
@@ -171,7 +174,7 @@ const MonitoringPage: React.FC = () => {
     try {
       await persistPanelUrl(panelUrl);
       const result = await window.electron.startMonitoring(panelUrl);
-      if (result.success) { setIsMonitoring(true); toast.success('Monitoring started'); }
+      if (result.success) { toast.success('Monitoring started'); }
       else                { toast.error(result.error || 'Failed to start'); }
     } finally { setLoading(false); }
   };
@@ -180,9 +183,9 @@ const MonitoringPage: React.FC = () => {
     setConfirmStopOpen(false);
     setLoading(true);
     try {
-      await window.electron.stopMonitoring();
-      setIsMonitoring(false);
-      toast.success('Monitoring stopped');
+      const result = await window.electron.stopMonitoring();
+      if (result.success) toast.success('Monitoring stopped');
+      else toast.error(result.error || 'Monitoring has not settled');
     } finally { setLoading(false); }
   };
 
@@ -258,8 +261,8 @@ const MonitoringPage: React.FC = () => {
             <button data-testid="open-browser-btn"    onClick={handleOpenBrowser}                 disabled={loading || browserConnected || isMonitoring}  className={btnPrimary}>Open Browser</button>
             <button data-testid="close-browser-btn"   onClick={handleCloseBrowser}                disabled={loading || !browserConnected || isMonitoring} className={btnSecondary}>Close</button>
             <div className="w-px h-6 self-center bg-border-color mx-0.5" />
-            <button data-testid="start-monitoring-btn" onClick={handleStartMonitoring}           disabled={loading || isMonitoring || !validationResult?.canStartMonitoring} className={btnSuccess}>Start Monitoring</button>
-            <button data-testid="stop-monitoring-btn"  onClick={() => setConfirmStopOpen(true)}  disabled={loading || !isMonitoring} className={btnDanger}>Stop</button>
+            <button data-testid="start-monitoring-btn" onClick={handleStartMonitoring}           disabled={loading || isMonitoring || ['STARTING', 'STOPPING', 'HOLD'].includes(monitoringState) || !validationResult?.canStartMonitoring} className={btnSuccess}>Start Monitoring</button>
+            <button data-testid="stop-monitoring-btn"  onClick={() => setConfirmStopOpen(true)}  disabled={monitoringState === 'STOPPING' || (monitoringState !== 'STARTING' && (loading || !isMonitoring))} className={btnDanger}>Stop</button>
             <button data-testid="refresh-checks-btn"   onClick={validateChecks}                   className={btnSecondary}>Refresh</button>
           </div>
         </div>
@@ -333,7 +336,7 @@ const MonitoringPage: React.FC = () => {
           <InfoRow label="Browser">      <StatusBadge tone={browserConnected ? 'success' : 'neutral'} label={browserConnected ? 'Connected' : 'Idle'}          size="sm" testId="health-browser" /></InfoRow>
           <InfoRow label="Google Sheets"><StatusBadge tone={googleConnected  ? 'success' : 'neutral'} label={googleConnected  ? 'Connected' : 'Disconnected'} size="sm" testId="health-google"   /></InfoRow>
           <InfoRow label="SQLite">       <StatusBadge tone={sqliteReady     ? 'success' : 'error'  } label={sqliteReady     ? 'Ready'     : 'Not Ready'}    size="sm" testId="health-sqlite"  /></InfoRow>
-          <InfoRow label="Monitoring">   <StatusBadge tone={isMonitoring    ? 'success' : 'neutral'} label={isMonitoring    ? 'Running'   : 'Stopped'}      size="sm" testId="health-monitoring" /></InfoRow>
+          <InfoRow label="Monitoring">   <StatusBadge tone={stateBadge.tone} label={stateBadge.label}      size="sm" testId="health-monitoring" /></InfoRow>
           <InfoRow label="Diagnostic">   <StatusBadge tone={exportStats.duplicateDetection ? 'success' : 'neutral'} label={exportStats.duplicateDetection ? 'On' : 'Off'} size="sm" /></InfoRow>
         </InfoCard>
 

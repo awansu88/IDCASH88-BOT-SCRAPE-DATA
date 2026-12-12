@@ -49,7 +49,7 @@ function source() {
       assert.strictEqual(await sqlite.getPendingExportCount(),strategy==='BATCHED'?20:0);
       assert.strictEqual(remote.size,strategy==='BATCHED'?0:20);
       assert.strictEqual(sqlite.getDb().prepare('SELECT SUM(amount) AS total FROM transactions').get().total,1628758);
-      assert.strictEqual(sqlite.getDb().prepare('SELECT version FROM schema_version').get().version,1);
+      assert.strictEqual(sqlite.getDb().prepare('SELECT version FROM schema_version').get().version,3);
       // Restart loses volatile state; recover only trusted durable rows through the actual writer.
       sqlite.close();sqlite=new SQLiteService({getDatabasePath:()=>dbPath});await sqlite.initialize();
       engine=engineFor();await engine.recoverPendingExports();

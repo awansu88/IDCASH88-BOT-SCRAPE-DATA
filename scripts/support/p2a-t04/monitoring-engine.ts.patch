@@ -1,0 +1,98 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index 7c4bbfc..1a8a728 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -1,3 +1,4 @@
++import { ConfigurationIntegrityError } from './configuration-generation';
+ import type { ExportDestination } from './export-destination';
+ import { MonitoringLifecycle, WriteAdmissionClosed } from './monitoring-lifecycle';
+ import { cycleClock, cycleFailure, type CycleMeasurement, type CyclePerformance, type ProfileObservation } from '../diagnostics/cycle-performance';
+@@ -149,8 +150,10 @@ export class MonitoringEngine {
+     const logger = getLogger();
+     logger.info('Initializing Monitoring Engine...');
+     
+-    this.config = await this.configManager.loadAppConfig();
+-    await this.filterManager.loadProfiles();
++    const committed = this.configManager.loadConfiguration?.();
++    this.config = committed ? committed.appConfig : await this.configManager.loadAppConfig();
++    if (committed) this.filterManager.useCommittedProfiles(committed.filterProfiles);
++    else await this.filterManager.loadProfiles();
+     
+     const thirtyDaysAgo = new Date();
+     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+@@ -187,7 +190,8 @@ export class MonitoringEngine {
+   
+   async validatePreRunChecks(): Promise<PreRunValidation> {
+     const checks: PreRunCheck[] = [];
+-    this.config = await this.configManager.loadAppConfig();
++    const committed = this.configManager.loadConfiguration?.();
++    this.config = committed ? committed.appConfig : await this.configManager.loadAppConfig();
+     
+     checks.push({
+       name: 'Browser Ready', status: this.playwrightService.isReady(),
+@@ -220,7 +224,7 @@ export class MonitoringEngine {
+       icon: '💾', error: 'Database not initialized.'
+     });
+     
+-    const googleConfig = await this.configManager.loadGoogleSheetsConfig();
++    const googleConfig = committed ? committed.googleSheets : await this.configManager.loadGoogleSheetsConfig();
+     
+     checks.push({
+       name: 'Google Credential Loaded',
+@@ -243,7 +247,7 @@ export class MonitoringEngine {
+       icon: '📋', error: 'Worksheet headers invalid.'
+     });
+     
+-    const enabledProfiles = this.filterManager.getEnabledProfiles();
++    const enabledProfiles = committed ? committed.filterProfiles.filter(profile => profile.enabled) : this.filterManager.getEnabledProfiles();
+     checks.push({
+       name: 'Filter Profiles Available', status: enabledProfiles.length > 0,
+       icon: '🎯', error: 'No enabled filter profiles.'
+@@ -301,11 +305,15 @@ export class MonitoringEngine {
+       getLogger().info('[EXPORT STRATEGY] PER_PAGE — durable export drain after each scanned page');
+     }
+ 
+-    const googleConfig = await this.configManager.loadGoogleSheetsConfig();
+-    if (signal.aborted) throw new Error('Monitoring startup was stopped');
+-    if (googleConfig) {
+-      await this.googleSheetsService.connect(googleConfig);
++    const committed = this.configManager.loadOperationalConfiguration?.();
++    if (committed) {
++      this.config = committed.appConfig;
++      this.filterManager.useCommittedProfiles(committed.filterProfiles);
+     }
++    const googleConfig = committed ? committed.googleSheets : await this.configManager.loadGoogleSheetsConfig();
++    if (signal.aborted) throw new Error('Monitoring startup was stopped');
++    const connected = googleConfig ? await this.googleSheetsService.connect(googleConfig, signal, committed?.credentialDigest,
++      this.enforceDestination ? destination => this.sqliteService.assertPendingDestination(destination) : undefined) : undefined;
+     
+     // Resolve the Resume Marker against Google Sheets (production source
+     // of truth). Runs AFTER connect() so the Sheets client is ready. Safe
+@@ -314,7 +322,7 @@ export class MonitoringEngine {
+     if (signal.aborted) throw new Error('Monitoring startup was stopped');
+     if (this.enforceDestination) {
+       if (!googleConfig) throw new Error('A verified export destination is required');
+-      const verified = await this.googleSheetsService.verifyDestination(undefined, true);
++      const verified = connected ?? await this.googleSheetsService.verifyDestination(undefined, true);
+       if (signal.aborted) throw new Error('Monitoring startup was stopped');
+       this.sqliteService.assertPendingDestination(verified);
+       this.destination = verified;
+@@ -534,7 +542,9 @@ export class MonitoringEngine {
+       // both Bug #2 (maxPageScan ignored after Settings change) and Bug #4
+       // (Initial Sync OFF didn't restore incremental monitoring).
+       try {
+-        this.config = await this.configManager.loadAppConfig();
++        const settings = this.configManager.loadConfiguration?.();
++        this.config = settings ? settings.appConfig : await this.configManager.loadAppConfig();
++        if (settings) this.filterManager.useCommittedProfiles(settings.filterProfiles);
+         getLogger().info(
+           `Config reloaded: maxPageScan=${this.config.monitoring.maxPageScan}, ` +
+           `initialSyncMode=${this.config.features.initialSyncMode === true}, ` +
+@@ -542,6 +552,7 @@ export class MonitoringEngine {
+           `batchSize=${this.config.monitoring.batchSize}`
+         );
+       } catch (e: any) {
++        if (e instanceof ConfigurationIntegrityError) throw e;
+         getLogger().warn('Config reload failed — using previous in-memory config.', this.safeError(e));
+       }
+ 

@@ -1,0 +1,99 @@
+diff --git a/src/main/services/pending-export-recovery.ts b/src/main/services/pending-export-recovery.ts
+index ac9d4e0..a931398 100644
+--- a/src/main/services/pending-export-recovery.ts
++++ b/src/main/services/pending-export-recovery.ts
+@@ -1,3 +1,5 @@
++import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
++import { observe } from '../diagnostics/page-performance';
+ import { GoogleSheetsService } from './google-sheets-service';
+ import { SQLiteService } from './sqlite-service';
+ import { getLogger } from './logger-service';
+@@ -58,7 +60,15 @@ export class PendingExportRecovery {
+       logger.info('[PENDING RECOVERY] deferred: Google Sheets unavailable');
+       return this.pendingCountResult('SHEETS_UNAVAILABLE');
+     }
+-    const pending = await this.sqliteService.getPendingExports();
++    const metric = activeExport.getStore();
++    const pendingStarted = exportSpan(metric);
++    let pending: Awaited<ReturnType<SQLiteService['getPendingExports']>>;
++    try {
++      pending = await this.sqliteService.getPendingExports();
++    } finally {
++      endExportSpan(metric, 'pending', pendingStarted);
++    }
++    if (metric) observe(() => { metric.pendingDepth = metric.selected = pending.length; });
+     if (this.shouldStop()) return this.resultWithPending('STOPPED', pending.length);
+ 
+     const result: PendingRecoveryResult = {
+@@ -96,14 +106,19 @@ export class PendingExportRecovery {
+ 
+       try {
+         if (alreadyRemote.length > 0) {
+-          await this.sqliteService.updateExportStatus(
+-            alreadyRemote.map(t => t.transactionFingerprint), 'exported'
+-          );
++          const finalizeStarted = exportSpan(metric);
++          try {
++            await this.sqliteService.updateExportStatus(
++              alreadyRemote.map(t => t.transactionFingerprint), 'exported'
++            );
++          } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+           result.reconciled += alreadyRemote.length;
+           // The last non-empty Sheet row is authoritative. Never infer a
+           // latest marker from process_date ordering of pending SQLite rows.
+           if (latestRemoteKeyId) {
+-            await this.sqliteService.saveResumeMarker(latestRemoteKeyId);
++            const markerStarted = exportSpan(metric);
++            try { await this.sqliteService.saveResumeMarker(latestRemoteKeyId); }
++            finally { endExportSpan(metric, 'marker', markerStarted); }
+           }
+         }
+       } catch {
+@@ -136,12 +151,17 @@ export class PendingExportRecovery {
+       }
+ 
+       try {
+-        await this.sqliteService.updateExportStatus(
+-          missing.map(t => t.transactionFingerprint), 'exported'
+-        );
++        const finalizeStarted = exportSpan(metric);
++        try {
++          await this.sqliteService.updateExportStatus(
++            missing.map(t => t.transactionFingerprint), 'exported'
++          );
++        } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+         result.reconciled += missing.length;
+         const marker = this.keyId(missing[missing.length - 1].transactionFingerprint);
+-        await this.sqliteService.saveResumeMarker(marker);
++        const markerStarted = exportSpan(metric);
++        try { await this.sqliteService.saveResumeMarker(marker); }
++        finally { endExportSpan(metric, 'marker', markerStarted); }
+       } catch {
+         result.failureClass = 'LOCAL_FINALIZATION';
+         this.scheduleBackoff();
+@@ -150,7 +170,9 @@ export class PendingExportRecovery {
+       }
+     }
+ 
+-    result.remaining = await this.sqliteService.getPendingExportCount();
++    const countStarted = exportSpan(metric);
++    try { result.remaining = await this.sqliteService.getPendingExportCount(); }
++    finally { endExportSpan(metric, 'pending', countStarted); }
+     if (!result.failureClass && result.skipped !== 'STOPPED') this.resetBackoff();
+     logger.info(
+       `[PENDING RECOVERY] complete found=${result.pendingFound}, alreadyRemote=${result.alreadyRemote}, ` +
+@@ -177,7 +199,13 @@ export class PendingExportRecovery {
+   }
+ 
+   private async pendingCountResult(skipped: PendingRecoveryResult['skipped']): Promise<PendingRecoveryResult> {
+-    return this.resultWithPending(skipped, await this.sqliteService.getPendingExportCount());
++    const metric = activeExport.getStore();
++    const pendingStarted = exportSpan(metric);
++    try {
++      const count = await this.sqliteService.getPendingExportCount();
++      if (metric) observe(() => { metric.pendingDepth = count; });
++      return this.resultWithPending(skipped, count);
++    } finally { endExportSpan(metric, 'pending', pendingStarted); }
+   }
+ 
+   private resultWithPending(

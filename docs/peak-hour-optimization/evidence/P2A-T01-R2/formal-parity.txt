@@ -1,0 +1,133 @@
+Verified frozen commit: 19c31146655e15b4597d4c66dde920e95f14631a
+Verified frozen tree: 58b355a026fccead350b50e462471c02aeff599a
+Frozen build provenance: fresh compile of the verified Git archive using the matching dependency lockfile
+Validation mode: FORMAL THREE-WAY
+PASS parity: fast-per-page (frozen / OFF / ON)
+PASS parity: fast-batched-nonmonotonic (frozen / OFF / ON)
+PASS parity: legacy-per-page (frozen / OFF / ON)
+PASS parity: legacy-batched-unsafe (frozen / OFF / ON)
+PASS parity: auto-session (frozen / OFF / ON)
+PASS parity: fast-duplicates (frozen / OFF / ON)
+PASS parity: initial-sync-duplicates (frozen / OFF / ON)
+PASS parity: request-failure (frozen / OFF / ON)
+PASS parity: body-failure (frozen / OFF / ON)
+PASS parity: sqlite-failure (frozen / OFF / ON)
+PASS parity: callback-failure (frozen / OFF / ON)
+PASS parity: cooperative-stop (frozen / OFF / ON)
+PASS parity: trusted-empty (frozen / OFF / ON)
+PASS export activation: fast-per-page (four combinations, verified frozen)
+PASS export activation: batched (four combinations, verified frozen)
+PASS export activation: batch-threshold (four combinations, verified frozen)
+PASS export activation: startup-recovery (four combinations, verified frozen)
+PASS export activation: remote-match (four combinations, verified frozen)
+PASS export activation: read-failure (four combinations, verified frozen)
+PASS export activation: write-failure (four combinations, intentional HOLD with exact admission prefix)
+PASS export activation: ambiguous-write (four combinations, intentional HOLD with exact admission prefix)
+PASS export activation: finalization-failure (four combinations, intentional HOLD with exact admission prefix)
+PASS export activation: pending-business-exception (four combinations, verified frozen)
+PASS cycle activation: fast (eight combinations, verified frozen)
+PASS cycle activation: auto-two-worker-reuse (eight combinations, verified frozen)
+PASS cycle activation: legacy-single (eight combinations, verified frozen)
+PASS cycle activation: empty (eight combinations, verified frozen)
+PASS cycle activation: unavailable (eight combinations, verified frozen)
+PASS cycle activation: session-pause (eight combinations, verified frozen)
+PASS cycle activation: retry-backoff (eight combinations, verified frozen)
+PASS cycle activation: cooperative-stop (eight combinations, verified frozen)
+Verified incremental checkpoint commit 86e26d47d1ee130384129b423b523b7b8bf34e77 tree df556ec4ed2d897c01eed2acac61752bd8385edd
+PASS cycle activation: fast (eight combinations, verified P1-T03)
+PASS cycle activation: auto-two-worker-reuse (eight combinations, verified P1-T03)
+PASS cycle activation: legacy-single (eight combinations, verified P1-T03)
+PASS cycle activation: empty (eight combinations, verified P1-T03)
+PASS cycle activation: unavailable (eight combinations, verified P1-T03)
+PASS cycle activation: session-pause (eight combinations, verified P1-T03)
+PASS cycle activation: retry-backoff (eight combinations, verified P1-T03)
+PASS cycle activation: cooperative-stop (eight combinations, verified P1-T03)
+PASS integrated parity and attribution fast-per-page (eight states, frozen, checkpoint)
+PASS integrated parity and attribution auto-batched (eight states, frozen, checkpoint)
+PASS integrated parity and attribution legacy-batched (eight states, frozen, checkpoint)
+PASS integrated parity and attribution interrupted (eight states, frozen, checkpoint)
+Verified incremental checkpoint commit cecabfaba1db5ead34b9e8e770becf0c26a788f9 tree 5a8c6be0d85f0dea55f12d0109cd35bc54d938c4
+PASS integrated parity and attribution fast-per-page (eight states, frozen, checkpoint)
+PASS integrated parity and attribution auto-batched (eight states, frozen, checkpoint)
+PASS integrated parity and attribution legacy-batched (eight states, frozen, checkpoint)
+PASS integrated parity and attribution interrupted (eight states, frozen, checkpoint)
+FORMAL FROZEN BUSINESS PARITY: SATISFIED
+PASS mutation: parser date validation (unchanged Phase 5 / 13H hash)
+PASS mutation: pagination termination
+PASS mutation: fingerprint and SQLite deduplication
+PASS mutation: awaited page callback
+PASS mutation: PER_PAGE trigger
+PASS mutation: HTTP failure classification
+PASS mutation: raw request URL in log
+PASS mutation: unrelated statement carrying a diagnostics name
+PASS mutation: modified instrumentation hunk
+PASS mutation: missing instrumentation hunk
+PASS mutations: unauthorized or unavailable history, and missing, malformed or modified static artifact
+PASS export integrity: 5 mutations rejected (payload, marker, await, API failure category, trigger)
+PASS P2A formal gate negatives: missing or wrong frozen/Phase 1, missing build, integration, completion, and forced mismatches
+PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected
+PASS lifecycle integrity: write admission, ambiguous HOLD, awaited append and EXIT settlement mutations rejected
+PASS R2 coordinator integrity: duplicate START, stale ownership, exclusive EXIT and HOLD mutations rejected
+PASS cycle activation: fast (eight combinations)
+PASS cycle activation: auto-two-worker-reuse (eight combinations)
+PASS cycle activation: legacy-single (eight combinations)
+PASS cycle activation: empty (eight combinations)
+PASS cycle activation: unavailable (eight combinations)
+PASS cycle activation: session-pause (eight combinations)
+PASS cycle activation: retry-backoff (eight combinations)
+PASS cycle activation: cooperative-stop (eight combinations)
+PASS cycle system: CPU normalization, memory, event-loop units, percentiles, overlap, insufficient samples and cleanup
+PASS cycle restart: fresh run IDs, matching stream attribution, startup outside a cycle
+PASS cycle sink: saturation, serializer, rotation, partial in-flight write, idempotent discard and business/system fault isolation
+PASS histogram fault: construction
+PASS histogram fault: reset
+PASS histogram fault: enable-before
+PASS histogram fault: enable-after
+PASS histogram fault: read
+PASS histogram fault: percentile
+PASS histogram fault: disable-once
+PASS histogram fault: disable-always
+PASS histogram overlap, close, repeated close, late completion and OFF activation
+PASS observation accounting isolates export and nested cycle ID faults
+PASS combined pressure: 768 queued records, independent discard and quiescent conservation
+PASS original business failure survives concurrent histogram cleanup failure
+PASS R2 identity: run
+PASS R2 identity: cycle
+PASS R2 identity: page-profile
+PASS R2 identity: page
+PASS R2 identity: export
+PASS R2 identity: worker
+PASS R2 identity: cycle-record
+PASS R2 identity: fallback-profile
+PASS R2 identity: fallback-page
+PASS R2 identity: poll observation
+PASS R2 BATCHED association prefix and exactly-once drop after flush scheduling failure
+PASS R2 BATCHED completion, saturation, serialization, rotation, partial append and interrupted business parity
+PASS R2 pressure: 768 queued and 768 in-flight, independent discard, partial append and late completion
+PASS lifecycle: startup, duplicate START/STOP, canceled startup, restart gate and polling cancellation
+PASS lifecycle: FIFO STOP and insertion write boundary
+PASS lifecycle: FIFO STOP and confirmed write boundary
+PASS lifecycle: FIFO STOP and ambiguous write boundary
+PASS lifecycle: FIFO STOP and exit write boundary
+PASS lifecycle: stopped acquisition joins and stale callbacks cannot acquire or publish
+PASS lifecycle: STOP cancels existing retry backoff
+PASS lifecycle: startup recovery joins and offline STOP leaves durable pending work
+PASS lifecycle: LEGACY preparation suppresses Search and scan after STOP
+PASS lifecycle: bounded timeout HOLD, retained ownership and settled EXIT
+PASS lifecycle: real PER_PAGE and BATCHED STOP boundaries preserve finalization with diagnostic failure
+PASS R2 settlement: unexpected worker rejection joins peer and preserves primary error despite late rejection
+PASS R2 behavioral mutation: fail-fast barrier is rejected by peer ownership assertion
+PASS R2 settlement: acknowledged or existing remote update and failed EXPORT_STATUS
+PASS R2 settlement: acknowledged or existing remote update and failed RESUME_MARKER
+PASS R2 settlement: acknowledged or existing remote update and failed RESUME_MARKER after deadline
+PASS R2 settlement: acknowledged or existing remote update and failed REMOTE_MATCH_FINALIZATION
+PASS R2 settlement: clean exclusive EXIT rejection, atomic restart, competing STOP/EXIT and relaunch failure
+PASS R2 settlement: restart joins issued update and gated local finalization before relaunch
+PASS integrated parity and attribution fast-per-page (eight states)
+PASS integrated parity and attribution auto-batched (eight states)
+PASS integrated parity and attribution legacy-batched (eight states)
+PASS integrated parity and attribution interrupted (eight states)
+P2A-T01 REQUIRED CASES COMPLETED
+P2A-T01 SAFETY VALIDATION: SATISFIED
+
+Exit 0 | Wall seconds 20

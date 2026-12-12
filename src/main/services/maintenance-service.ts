@@ -1,3 +1,5 @@
+import { changeMarker, readMarker, type ResumeMarker } from './resume-marker';
+import { LocalBackup } from './local-backup';
 import { app, dialog, shell } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -26,6 +28,7 @@ export interface DbHealth {
   totalTransactions: number;
   totalFingerprints: number;
   resumeMarker: string | null;
+  resumeState: ResumeMarker['state'];
   lastVacuumAt: string | null;
   lastBackupAt: string | null;
   integrity: 'ok' | 'fail' | 'unknown';
@@ -65,8 +68,13 @@ export interface DiagnosticReport {
   paths: { base: string; config: string; database: string; logs: string; backups: string };
 }
 
+const eligible = `process_date < ? AND export_status='exported' AND NOT EXISTS
+  (SELECT 1 FROM export_snapshots WHERE fingerprint=transactions.transaction_fingerprint)`;
+
 export class MaintenanceService {
   private metaPath: string;
+  private restored = false;
+  get restartRequired(): boolean { return this.restored; }
 
   constructor(
     private appDirManager: AppDirectoryManager,
@@ -97,7 +105,7 @@ export class MaintenanceService {
     let integrity: DbHealth['integrity'] = 'unknown';
     let totalTransactions = 0;
     let totalFingerprints = 0;
-    let resumeMarker: string | null = null;
+    const marker = this.resumeState();
 
     if (db) {
       try { sqliteVersion = (db.prepare('SELECT sqlite_version() as v').get() as any).v; } catch {}
@@ -107,10 +115,6 @@ export class MaintenanceService {
       } catch { integrity = 'fail'; }
       try { totalTransactions = (db.prepare('SELECT COUNT(*) as c FROM transactions').get() as any).c || 0; } catch {}
       try { totalFingerprints = (db.prepare('SELECT COUNT(DISTINCT transaction_fingerprint) as c FROM transactions').get() as any).c || 0; } catch {}
-      try {
-        const r = db.prepare('SELECT value FROM app_state WHERE key = ?').get('resume_marker') as any;
-        resumeMarker = r ? r.value : null;
-      } catch {}
     }
 
     let databaseSize = 0;
@@ -125,7 +129,8 @@ export class MaintenanceService {
       databaseSize,
       totalTransactions,
       totalFingerprints,
-      resumeMarker,
+      resumeMarker: marker.state === 'confirmed' ? marker.keyId : null,
+      resumeState: marker.state,
       lastVacuumAt: meta.lastVacuumAt || null,
       lastBackupAt: meta.lastBackupAt || null,
       integrity,
@@ -135,8 +140,8 @@ export class MaintenanceService {
 
   // ---------- optimization ----------
   async vacuum(): Promise<void> {
-    if (this.monitoringEngine.getState() !== 'IDLE' && this.monitoringEngine.getState() !== 'SLEEPING') {
-      throw new Error('Cannot VACUUM while monitoring is actively scanning. Wait for the current cycle to sleep.');
+    if (this.monitoringEngine.getState() !== 'IDLE') {
+      throw new Error('Cannot VACUUM while monitoring is actively scanning. Stop monitoring first.');
     }
     const db = this.sqliteService.getDb();
     if (!db) throw new Error('Database not initialized');
@@ -161,50 +166,50 @@ export class MaintenanceService {
   async cleanupPreview(daysToKeep: number): Promise<CleanupPreview> {
     const db = this.sqliteService.getDb();
     if (!db) throw new Error('Database not initialized');
+    if (!Number.isSafeInteger(daysToKeep) || daysToKeep < 1) throw new Error('Invalid retention period');
     const cutoff = new Date(Date.now() - daysToKeep * 86_400_000);
     const cutoffStr = cutoff.toISOString().slice(0, 19).replace('T', ' ');
-    let count = 0;
-    try {
-      const r = db.prepare("SELECT COUNT(*) as c FROM transactions WHERE process_date < ?").get(cutoffStr) as any;
-      count = r?.c || 0;
-    } catch {}
+    const { count } = db.prepare(`SELECT COUNT(*) AS count FROM transactions WHERE ${eligible}`).get(cutoffStr) as { count: number };
     return { transactionsToDelete: count, cutoffDate: cutoffStr };
   }
   async cleanupExecute(daysToKeep: number): Promise<{ deleted: number }> {
-    if (this.monitoringEngine.getState() !== 'IDLE' && this.monitoringEngine.getState() !== 'SLEEPING') {
+    if (this.monitoringEngine.getState() !== 'IDLE') {
       throw new Error('Cannot clean up while monitoring is actively scanning.');
     }
     const db = this.sqliteService.getDb();
     if (!db) throw new Error('Database not initialized');
+    if (!Number.isSafeInteger(daysToKeep) || daysToKeep < 1) throw new Error('Invalid retention period');
     const cutoff = new Date(Date.now() - daysToKeep * 86_400_000);
     const cutoffStr = cutoff.toISOString().slice(0, 19).replace('T', ' ');
-    const res = db.prepare("DELETE FROM transactions WHERE process_date < ?").run(cutoffStr);
-    db.exec('VACUUM');
-    this.writeMeta({ lastVacuumAt: new Date().toISOString() });
-    getLogger().success(`Cleanup complete: ${res.changes} rows removed`);
+    const res = db.prepare(`DELETE FROM transactions WHERE ${eligible}`).run(cutoffStr);
     return { deleted: Number(res.changes) };
   }
 
   // ---------- resume marker tools ----------
+  private resumeDestination() {
+    const config = this.configManager.loadOperationalConfiguration();
+    const sheets = config.googleSheets;
+    if (!sheets || sheets.worksheetName !== 'MASTER') throw new Error('Resume destination unavailable');
+    return this.googleSheetsService.localDestination(sheets.spreadsheetId, config.credentialDigest ?? undefined);
+  }
+
+  private resumeState(): ResumeMarker {
+    try { return readMarker(this.sqliteService.getDb(), this.resumeDestination()); }
+    catch { return { state: 'unavailable' }; }
+  }
+
   async getResumeMarker(): Promise<string | null> {
-    const db = this.sqliteService.getDb();
-    if (!db) return null;
-    try {
-      const r = db.prepare('SELECT value FROM app_state WHERE key = ?').get('resume_marker') as any;
-      return r ? r.value : null;
-    } catch { return null; }
+    const marker = this.resumeState();
+    if (marker.state === 'invalid' || marker.state === 'unavailable') throw new Error('Resume marker ' + marker.state);
+    return marker.state === 'confirmed' ? marker.keyId : null;
   }
+
   async setResumeMarker(keyId: string): Promise<void> {
-    const db = this.sqliteService.getDb();
-    if (!db) throw new Error('Database not initialized');
-    db.prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)').run('resume_marker', keyId);
-    getLogger().warn(`Resume marker manually overridden -> ${keyId}`);
+    changeMarker(this.sqliteService.getDb(), this.resumeDestination(), { kind: 'set', keyId });
   }
+
   async resetResumeMarker(): Promise<void> {
-    const db = this.sqliteService.getDb();
-    if (!db) throw new Error('Database not initialized');
-    db.prepare('DELETE FROM app_state WHERE key = ?').run('resume_marker');
-    getLogger().warn('Resume marker RESET');
+    changeMarker(this.sqliteService.getDb(), this.resumeDestination(), { kind: 'reset' });
   }
 
   // ---------- backup / restore (folder-based) ----------
@@ -224,65 +229,32 @@ export class MaintenanceService {
     }
   }
   async createBackup(mode: 'db-only' | 'full'): Promise<{ path: string }> {
-    if (this.monitoringEngine.getState() !== 'IDLE' && this.monitoringEngine.getState() !== 'SLEEPING') {
-      throw new Error('Cannot back up while monitoring is actively scanning.');
+    if (this.monitoringEngine.getState() !== 'IDLE' || !this.sqliteService.getDb?.()) {
+      throw new Error('Backup requires idle monitoring and a compatible recovery database');
     }
-    const dst = path.join(this.appDirManager.getBackupsDir(), `Backup_${this.ts()}${mode === 'full' ? '_full' : '_db'}`);
-    fs.mkdirSync(dst, { recursive: true });
-
-    // Always include the SQLite database (use SQLite's online backup so
-    // WAL frames are flushed atomically).
-    const db = this.sqliteService.getDb();
-    if (db) {
-      try { await (db as any).backup(path.join(dst, 'monitoring.db')); }
-      catch { this.copyRecursive(this.appDirManager.getDatabasePath(), path.join(dst, 'monitoring.db')); }
-    }
-
-    if (mode === 'full') {
-      this.copyRecursive(this.appDirManager.getConfigDir(), path.join(dst, 'config'));
-      this.copyRecursive(this.appDirManager.getLogsDir(),   path.join(dst, 'logs'));
-    }
-
-    const manifest = {
-      mode,
-      createdAt: new Date().toISOString(),
-      version: app.getVersion(),
-      contents: fs.readdirSync(dst)
-    };
-    fs.writeFileSync(path.join(dst, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
-    this.writeMeta({ lastBackupAt: new Date().toISOString() });
-    getLogger().success(`Backup created: ${dst}`);
-    return { path: dst };
+    const result = await new LocalBackup(this.appDirManager, this.sqliteService, this.configManager)
+      .create(mode, app.getVersion(), this.ts());
+    try { this.writeMeta({ lastBackupAt: new Date().toISOString() }); } catch { /* Backup already published. */ }
+    return result;
   }
   async restoreBackup(backupPath: string): Promise<void> {
-    if (this.monitoringEngine.getState() !== 'IDLE') {
-      throw new Error('Stop monitoring before restoring a backup.');
+    if (this.monitoringEngine.getState() !== 'IDLE' || !this.sqliteService.getDb?.()) {
+      throw new Error('Restore requires idle monitoring and a compatible recovery database');
     }
-    const manifestPath = path.join(backupPath, 'manifest.json');
-    if (!fs.existsSync(manifestPath)) throw new Error('Selected folder is not a valid backup (missing manifest.json).');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    // Restore DB
-    const srcDb = path.join(backupPath, 'monitoring.db');
-    if (fs.existsSync(srcDb)) {
-      this.sqliteService.close();
-      fs.copyFileSync(srcDb, this.appDirManager.getDatabasePath());
-      // Discard WAL/SHM sidecars because they belonged to the previous DB.
-      for (const s of ['-wal', '-shm']) {
-        const p = this.appDirManager.getDatabasePath() + s;
-        if (fs.existsSync(p)) fs.unlinkSync(p);
-      }
+    this.sqliteService.assertBackupRestoreSafe();
+    try {
+      await new LocalBackup(this.appDirManager, this.sqliteService, this.configManager).restore(backupPath);
+    } finally {
+      // A committed restore or incomplete rollback leaves the database closed.
+      this.restored = !this.sqliteService.isReady();
     }
-    if (manifest.mode === 'full') {
-      const cfgSrc = path.join(backupPath, 'config');
-      if (fs.existsSync(cfgSrc)) this.copyRecursive(cfgSrc, this.appDirManager.getConfigDir());
-    }
-    getLogger().success(`Restore applied from ${backupPath}. Application should restart.`);
   }
   listBackups(): { name: string; path: string; createdAt: string; size: number }[] {
     const dir = this.appDirManager.getBackupsDir();
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir).filter(name => {
-      try { return fs.statSync(path.join(dir, name)).isDirectory(); } catch { return false; }
+      if (name.startsWith(".")) return false;
+      try { return fs.lstatSync(path.join(dir, name)).isDirectory(); } catch { return false; }
     }).map(name => {
       const p = path.join(dir, name);
       const s = fs.statSync(p);
@@ -354,10 +326,11 @@ export class MaintenanceService {
         }
       } catch { /* best-effort */ }
     }
+    const committed = this.configManager.loadConfiguration();
     let googleTitle: string | null = null;
     let googleSheet: string | null = null;
     try {
-      const gc = await this.configManager.loadGoogleSheetsConfig();
+      const gc = committed.googleSheets;
       googleTitle = gc?.spreadsheetTitle || null;
       googleSheet = gc?.worksheetName || null;
     } catch {}
@@ -389,7 +362,7 @@ export class MaintenanceService {
       monitoring: {
         running: this.monitoringEngine.isMonitoring(),
         state: this.monitoringEngine.getState(),
-        enabledProfiles: (await this.configManager.loadFilterProfiles()).filter(p => p.enabled).length
+        enabledProfiles: committed.filterProfiles.filter(p => p.enabled).length
       },
       paths: {
         base: this.appDirManager.getBaseDir(),
@@ -426,7 +399,7 @@ export class MaintenanceService {
       `  Size          : ${r.db.databaseSize} bytes  (WAL ${r.db.walSize})`,
       `  Transactions  : ${r.db.totalTransactions}`,
       `  Fingerprints  : ${r.db.totalFingerprints}`,
-      `  Resume Marker : ${r.db.resumeMarker || '—'}`,
+      `  Resume Marker : ${r.db.resumeState}`,
       `  Last VACUUM   : ${r.db.lastVacuumAt || '—'}`,
       `  Last Backup   : ${r.db.lastBackupAt || '—'}`,
       `  Integrity     : ${r.db.integrity}`,

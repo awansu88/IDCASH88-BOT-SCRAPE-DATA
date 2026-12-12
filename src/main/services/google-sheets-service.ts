@@ -1,5 +1,13 @@
+import { parseMarker, type ResumeMarker } from './resume-marker';
+import { digestConfigurationBytes } from './configuration-generation';
+import { DurableExportHold, type ExportIntent, type ExportPayload } from './durable-export-store';
+import { DestinationAdmissionError, discoverDestination, sameDestination, type ExportDestination } from './export-destination';
+import type { WriteAdmission } from './monitoring-lifecycle';
+import { randomUUID } from 'node:crypto';
+import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
+import { observe } from '../diagnostics/page-performance';
 import { google } from 'googleapis';
-import { GoogleAuth } from 'google-auth-library';
+import { DefaultTransporter, GoogleAuth } from 'google-auth-library';
 import fs from 'fs';
 import { Transaction } from '../../types/transaction';
 import { GoogleSheetsConfig, ConnectionTestResult, HeaderValidationResult } from '../../types/google-sheets';
@@ -26,90 +34,130 @@ export interface ExportedKeyIdState {
   latestKeyId: string | null;
 }
 
+interface SheetsContext {
+  readonly client: any;
+  readonly destination: ExportDestination;
+  readonly generation: number;
+  readonly credentialGeneration: string;
+}
+
 export class GoogleSheetsService {
   private sheetsClient: any = null;
   private currentConfig: GoogleSheetsConfig | null = null;
-  
-  constructor(private appDirManager: AppDirectoryManager) {}
-  
-  async saveCredentialFile(sourcePath: string): Promise<string> {
-    if (!fs.existsSync(sourcePath)) {
-      throw new Error('Credential file not found');
+  private telemetryId?: string;
+  private context?: SheetsContext;
+  private generation = 0;
+  private connectionAttempt = 0;
+  private operations = 0;
+  private credentialGeneration = '';
+
+  private async authenticate(credential: Buffer): Promise<any> {
+    const credentials = JSON.parse(credential.toString('utf8'));
+    if (typeof credentials.client_email !== 'string' || typeof credentials.private_key !== 'string'
+      || !credentials.client_email || !credentials.private_key) throw new Error('Invalid service account credentials');
+    if (credentials.type !== undefined && credentials.type !== 'service_account') {
+      throw new Error('Unsupported service account credentials');
     }
-    
+    const auth = await new GoogleAuth({ credentials, scopes: ['https://www.googleapis.com/auth/spreadsheets'] }).getClient();
+    const transport = new DefaultTransporter();
+    const client = Object.create(auth);
+    client.getUniverseDomain = async () => auth.universeDomain || 'googleapis.com';
+    client.request = async (options: Parameters<typeof auth.request>[0]) => {
+      if (options.retry !== false) return auth.request(options);
+      // OAuth clients have a separate 401/403 replay path. Authenticate the
+      // request first, then use one transport invocation without redirects.
+      const headers = await auth.getRequestHeaders(options.url?.toString());
+      return transport.request({ ...options, headers: { ...options.headers, ...headers }, retry: false, maxRedirects: 0 });
+    };
+    return google.sheets({ version: 'v4', auth: client });
+  }
+
+  private requireContext(destination: ExportDestination): SheetsContext {
+    const context = this.context;
+    if (!context || context.destination !== destination || context.generation !== this.generation
+      || context.client !== this.sheetsClient) throw new DestinationAdmissionError('Export client context is unavailable or retired');
+    return context;
+  }
+
+  private async inspectDestination(sheets: any, spreadsheetId: string): Promise<ExportDestination> {
     try {
-      const content = fs.readFileSync(sourcePath, 'utf8');
-      const json = JSON.parse(content);
-      
-      if (!json.client_email || !json.private_key) {
-        throw new Error('Invalid service account JSON. Missing required fields.');
-      }
-    } catch (error: any) {
-      if (error.message.includes('Missing required fields')) throw error;
-      throw new Error('Invalid JSON format.');
+      const response = await sheets.spreadsheets.get({
+        spreadsheetId, fields: 'spreadsheetId,sheets(properties(sheetId,title))',
+      });
+      return discoverDestination(spreadsheetId, response.data);
+    } catch { throw new DestinationAdmissionError('Export destination could not be verified'); }
+  }
+
+  async verifyConfigurationDestination(credential: Buffer | string, spreadsheetId: string): Promise<ExportDestination> {
+    try {
+      const client = await this.authenticate(typeof credential === 'string' ? fs.readFileSync(credential) : credential);
+      return await this.inspectDestination(client, spreadsheetId);
+    } catch { throw new Error('Configured export destination could not be verified'); }
+  }
+
+  async verifyDestination(expected?: ExportDestination, verifyHeaders = false): Promise<ExportDestination> {
+    const current = expected && this.requireContext(expected);
+    const client = current ? current.client : this.sheetsClient;
+    const spreadsheetId = current ? current.destination.spreadsheetId : this.currentConfig?.spreadsheetId;
+    const generation = this.generation;
+    if (!client || !spreadsheetId) throw new DestinationAdmissionError('Export destination unavailable');
+    const verified = await this.inspectDestination(client, spreadsheetId);
+    if (verifyHeaders && !(await this.validateHeaders(client, verified)).valid) {
+      throw new DestinationAdmissionError('Export worksheet header contract could not be verified');
     }
-    
-    const destPath = this.appDirManager.getCredentialFilePath();
-    fs.copyFileSync(sourcePath, destPath);
-    getLogger().info(`Credential copied to: ${destPath}`);
-    
-    return destPath;
+    if (client !== this.sheetsClient || generation !== this.generation
+      || (expected && !sameDestination(expected, verified))) {
+      throw new DestinationAdmissionError('Export destination changed');
+    }
+    if (current) return current.destination;
+    if (this.context && sameDestination(this.context.destination, verified)) return this.context.destination;
+    if (this.operations) throw new DestinationAdmissionError('Export context is still settling');
+    this.context = Object.freeze({ client, destination: verified, generation, credentialGeneration: this.credentialGeneration });
+    return verified;
+  }
+
+  assertCurrentDestination(expected?: ExportDestination): void {
+    if (expected) this.requireContext(expected);
+  }
+
+  async withExportContext<T>(destination: ExportDestination, operation: () => Promise<T>): Promise<T> {
+    this.requireContext(destination);
+    this.operations++;
+    try { return await operation(); }
+    finally { this.operations--; }
+  }
+
+  private telemetryDestination(): string {
+    return this.telemetryId ??= randomUUID();
   }
   
-  async testConnection(credentialPath: string, spreadsheetId: string): Promise<ConnectionTestResult> {
+  constructor(_appDirManager: AppDirectoryManager) {}
+
+  async testConnection(credentialPath: string | Buffer, spreadsheetId: string, checkDestination?: (destination: ExportDestination) => void): Promise<ConnectionTestResult> {
     const logger = getLogger();
+    let failure = 'Credential could not be read or authenticated.';
     
     try {
       logger.info('Testing Google Sheets connection...');
       
-      if (!fs.existsSync(credentialPath)) {
-        throw new Error('Credential file not found.');
-      }
-      
-      let credentialJson: any;
-      try {
-        credentialJson = JSON.parse(fs.readFileSync(credentialPath, 'utf8'));
-      } catch {
-        throw new Error('Invalid JSON format.');
-      }
-      
-      if (!credentialJson.client_email || !credentialJson.private_key) {
-        throw new Error('Invalid service account JSON.');
-      }
-      
-      const serviceAccountEmail = credentialJson.client_email;
-      
-      const auth = new GoogleAuth({
-        keyFile: credentialPath,
-        scopes: ['https://www.googleapis.com/auth/spreadsheets']
-      });
-      
-      const authClient = await auth.getClient();
-      const sheets = google.sheets({ version: 'v4', auth: authClient as any });
-      
-      let spreadsheet;
-      try {
-        spreadsheet = await sheets.spreadsheets.get({ spreadsheetId });
-      } catch (error: any) {
-        if (error.code === 404) throw new Error('Spreadsheet not found.');
-        if (error.code === 403) throw new Error(`Permission denied. Share with: ${serviceAccountEmail}`);
-        throw error;
-      }
-      
+      const credential = Buffer.isBuffer(credentialPath) ? credentialPath : fs.readFileSync(credentialPath);
+      const serviceAccountEmail = JSON.parse(credential.toString('utf8')).client_email as string;
+      const sheets = await this.authenticate(credential);
+
+      failure = 'Export destination metadata could not be verified.';
+      const spreadsheet = await sheets.spreadsheets.get({ spreadsheetId });
+      const destination = discoverDestination(spreadsheetId, spreadsheet.data);
       const spreadsheetTitle = spreadsheet.data.properties?.title || 'Unknown';
-      const worksheets = spreadsheet.data.sheets || [];
-      const masterWorksheet = worksheets.find((s: any) => s.properties?.title === WORKSHEET_NAME);
-      
-      if (!masterWorksheet) {
-        const available = worksheets.map((s: any) => s.properties?.title).filter(Boolean).join(', ');
-        throw new Error(`Worksheet "MASTER" not found. Available: ${available || 'none'}`);
+      if (checkDestination) {
+        failure = 'Export destination is blocked by pending work.';
+        checkDestination(destination);
       }
-      
-      const headerValidation = await this.validateHeaders(sheets, spreadsheetId);
+      failure = 'Export worksheet headers could not be validated.';
+      const headerValidation = await this.validateHeaders(sheets, destination);
       
       if (headerValidation.empty) {
-        await this.initializeHeaders(sheets, spreadsheetId);
-        this.sheetsClient = sheets;
+        failure = 'Export worksheet header initialization failed.';
+        await this.initializeHeaders(sheets, destination);
         return {
           success: true, serviceAccountEmail, spreadsheetTitle,
           worksheetName: WORKSHEET_NAME,
@@ -122,7 +170,6 @@ export class GoogleSheetsService {
         throw new Error(headerValidation.message);
       }
       
-      this.sheetsClient = sheets;
       logger.success('Connection test successful');
       
       return {
@@ -132,73 +179,93 @@ export class GoogleSheetsService {
         headersInitialized: false
       };
       
-    } catch (error: any) {
-      logger.error('Connection test failed', error);
-      return { success: false, message: error.message || 'Unknown error', error: error.message };
+    } catch {
+      logger.error(failure);
+      return { success: false, message: failure, error: failure };
     }
   }
   
-  private async validateHeaders(sheets: any, spreadsheetId: string): Promise<HeaderValidationResult> {
+  private async headerValues(client: any, destination: ExportDestination): Promise<unknown[]> {
+    const gridRange = { sheetId: destination.worksheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 1, endColumnIndex: 5 };
+    const response = await client.spreadsheets.values.batchGetByDataFilter({
+      spreadsheetId: destination.spreadsheetId,
+      requestBody: { dataFilters: [{ gridRange }], valueRenderOption: 'FORMULA' },
+    });
+    const { data } = response;
+    const range = data?.valueRanges?.[0];
+    if (data?.spreadsheetId !== destination.spreadsheetId || data.valueRanges?.length !== 1
+      || range.dataFilters?.length !== 1 || !this.matchesGrid(range.dataFilters[0].gridRange, gridRange)
+      || !range.valueRange || (range.valueRange.values !== undefined &&
+        (!Array.isArray(range.valueRange.values) || range.valueRange.values.length > 1
+          || (range.valueRange.values.length === 1 && !Array.isArray(range.valueRange.values[0]))))) {
+      throw new DestinationAdmissionError('Export worksheet headers could not be verified');
+    }
+    return range.valueRange.values?.[0] ?? [];
+  }
+
+  private async validateHeaders(client: any, destination: ExportDestination): Promise<HeaderValidationResult> {
+    const headers = await this.headerValues(client, destination);
+    if (!headers.length || headers.every(cell => cell === '')) {
+      return { valid: false, empty: true, message: 'Empty worksheet. Will initialize.' };
+    }
+    const valid = Object.values(EXPECTED_HEADERS).every((value, index) =>
+      typeof headers[index] === 'string' && headers[index].trim() === value);
+    return { valid, empty: false, message: valid ? 'Headers valid' : 'Invalid headers.' };
+  }
+
+  private async initializeHeaders(client: any, destination: ExportDestination): Promise<void> {
+    const latest = await this.inspectDestination(client, destination.spreadsheetId);
+    if (!sameDestination(destination, latest)) throw new DestinationAdmissionError('Export destination changed');
+    const gridRange = { sheetId: destination.worksheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 1, endColumnIndex: 5 };
+    const { data } = await client.spreadsheets.values.batchUpdateByDataFilter({
+      spreadsheetId: destination.spreadsheetId,
+      requestBody: { valueInputOption: 'RAW', data: [{ dataFilter: { gridRange }, values: [Object.values(EXPECTED_HEADERS)] }] },
+    }, { retry: false });
+    const ack = data?.responses?.[0];
+    if (data?.spreadsheetId !== destination.spreadsheetId || data.responses?.length !== 1
+      || !this.matchesGrid(ack?.dataFilter?.gridRange, gridRange)
+      || ack.updatedRows !== 1 || ack.updatedColumns !== 4 || ack.updatedCells !== 4 || ack.updatedRange !== 'MASTER!B1:E1') {
+      throw new DestinationAdmissionError('Export worksheet header initialization could not be confirmed');
+    }
+  }
+
+  async connect(config: GoogleSheetsConfig, signal?: AbortSignal, expectedCredential?: string | null,
+    checkDestination?: (destination: ExportDestination) => void): Promise<ExportDestination> {
+    if (this.operations) throw new DestinationAdmissionError('Export context is still settling');
+    const attempt = ++this.connectionAttempt;
+    const selected = { ...config };
+    const assertAttempt = () => {
+      if (signal?.aborted || this.operations || attempt !== this.connectionAttempt) {
+        throw new DestinationAdmissionError('Export connection attempt is stale');
+      }
+    };
     try {
-      const response = await sheets.spreadsheets.values.get({
-        spreadsheetId, range: `${WORKSHEET_NAME}!B1:E1`
-      });
-      
-      const headers = response.data.values?.[0] || [];
-      
-      if (headers.length === 0) {
-        return { valid: false, empty: true, message: 'Empty worksheet. Will initialize.' };
+      assertAttempt();
+      const credential = fs.readFileSync(selected.credentialJsonPath);
+      const digest = digestConfigurationBytes(credential);
+      if (expectedCredential && digest !== expectedCredential) {
+        throw new DestinationAdmissionError('Committed credential generation changed');
       }
-      
-      const expected = Object.values(EXPECTED_HEADERS);
-      const errors: string[] = [];
-      
-      expected.forEach((exp, i) => {
-        const actual = headers[i]?.trim() || '';
-        if (actual !== exp) {
-          const col = String.fromCharCode(66 + i);
-          errors.push(`Column ${col}: Expected "${exp}", found "${actual || '(empty)'}"`);
-        }
-      });
-      
-      if (errors.length > 0) {
-        return { valid: false, empty: false, errors, message: 'Invalid headers. ' + errors.join('. ') };
+      const spreadsheetId = selected.spreadsheetId;
+      const candidate = await this.authenticate(credential);
+      assertAttempt();
+      const destination = await this.inspectDestination(candidate, spreadsheetId);
+      assertAttempt();
+      if (!(await this.validateHeaders(candidate, destination)).valid) {
+        throw new DestinationAdmissionError('Export connection is stale or unusable');
       }
-      
-      return { valid: true, empty: false, message: 'Headers valid' };
-    } catch (error: any) {
-      return { valid: false, empty: false, message: `Failed: ${error.message}` };
-    }
+      assertAttempt();
+      checkDestination?.(destination);
+      this.sheetsClient = candidate;
+      this.currentConfig = selected;
+      this.credentialGeneration = digest;
+      this.context = Object.freeze({ client: candidate, destination, generation: ++this.generation,
+        credentialGeneration: this.credentialGeneration });
+      this.telemetryId = undefined;
+      return destination;
+    } catch { throw new DestinationAdmissionError('Export client connection failed'); }
   }
-  
-  private async initializeHeaders(sheets: any, spreadsheetId: string): Promise<void> {
-    getLogger().info('Initializing headers...');
-    
-    // Only write header labels into columns B..E — the operator-owned
-    // ArrayFormula cells in A, F and I must never be touched by the app.
-    const headerRow = ['USER ID', 'AMOUNT', 'KEY_ID', 'TIME STAMP'];
-    
-    await sheets.spreadsheets.values.update({
-      spreadsheetId, range: `${WORKSHEET_NAME}!B1:E1`,
-      valueInputOption: 'RAW', requestBody: { values: [headerRow] }
-    });
-    
-    getLogger().success('Headers initialized');
-  }
-  
-  async connect(config: GoogleSheetsConfig): Promise<void> {
-    const auth = new GoogleAuth({
-      keyFile: config.credentialJsonPath,
-      scopes: ['https://www.googleapis.com/auth/spreadsheets']
-    });
-    
-    const authClient = await auth.getClient();
-    this.sheetsClient = google.sheets({ version: 'v4', auth: authClient as any });
-    this.currentConfig = config;
-    
-    getLogger().success('Google Sheets connected');
-  }
-  
+
   /**
    * Determine the first empty row in Column B (USER ID) — the ONE and only
    * signal the exporter uses to place new rows. ArrayFormula outputs in
@@ -213,14 +280,24 @@ export class GoogleSheetsService {
     if (!this.sheetsClient || !this.currentConfig) {
       throw new Error('Google Sheets client not initialized');
     }
-    const response = await this.sheetsClient.spreadsheets.values.get({
-      spreadsheetId: this.currentConfig.spreadsheetId,
-      range: `${WORKSHEET_NAME}!${COLUMN.USER_ID}2:${COLUMN.USER_ID}`,
-      // Ensure we see raw values, not formatted ones — an empty cell must
-      // report as an empty string (or missing), not as the ArrayFormula
-      // spillover from column A.
-      valueRenderOption: 'UNFORMATTED_VALUE',
-    });
+    const metric = activeExport.getStore();
+    const started = exportSpan(metric);
+    let response;
+    if (metric) observe(() => metric.invoke('insertion', this.telemetryDestination()));
+    try {
+      response = await this.sheetsClient.spreadsheets.values.get({
+        spreadsheetId: this.currentConfig.spreadsheetId,
+        range: `${WORKSHEET_NAME}!${COLUMN.USER_ID}2:${COLUMN.USER_ID}`,
+        // Ensure we see raw values, not formatted ones — an empty cell must
+        // report as an empty string (or missing), not as the ArrayFormula
+        // spillover from column A.
+        valueRenderOption: 'UNFORMATTED_VALUE',
+      });
+    } catch (error) {
+      if (metric) observe(() => metric.failed('insertion'));
+      throw error;
+    } finally { endExportSpan(metric, 'insertion', started); }
+    if (metric) observe(() => metric.read('insertion', response.data.values));
     const values: any[][] = response.data.values || [];
     for (let i = 0; i < values.length; i++) {
       const cell = values[i]?.[0];
@@ -237,9 +314,44 @@ export class GoogleSheetsService {
    * called at startup and after Sheets writes to keep the SQLite Resume
    * Marker in sync.
    *
-   * Returns null when column D holds only the header row (or is empty).
+   * An empty column is distinct from a failed read or malformed KEY_ID.
    */
-  async getLatestExportedKeyId(): Promise<string | null> {
+  async readResumeMarker(destination: ExportDestination): Promise<ResumeMarker> {
+    try {
+      return await this.withExportContext(destination, async (): Promise<ResumeMarker> => {
+        const rows = await this.readExportGrid(destination, 2, 'FORMATTED_VALUE', 'key', undefined, true);
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].length > 1) return { state: 'invalid' };
+          if (rows[i].length && rows[i][0] !== '') return parseMarker(rows[i][0]);
+        }
+        return { state: 'missing' };
+      });
+    } catch { return { state: 'unavailable' }; }
+  }
+
+  localDestination(spreadsheetId: string, credentialDigest?: string): ExportDestination {
+    const context = this.context;
+    if (!context || !credentialDigest || context.credentialGeneration !== credentialDigest
+      || context.destination.spreadsheetId !== spreadsheetId) throw new Error('Verified resume destination unavailable');
+    return this.requireContext(context.destination).destination;
+  }
+
+  async getLatestExportedKeyId(destination?: ExportDestination): Promise<string | null> {
+    if (destination) {
+      try {
+        return await this.withExportContext(destination, async () => {
+          const rows = await this.readExportGrid(destination, 2, 'FORMATTED_VALUE', 'key', undefined, true);
+          for (let index = rows.length - 1; index >= 0; index--) {
+            const value = rows[index]?.[0];
+            if (value !== undefined && value !== null && String(value).trim()) return String(value).trim();
+          }
+          return null;
+        });
+      } catch {
+        getLogger().warn('Failed to read latest KEY_ID from verified worksheet');
+        return null;
+      }
+    }
     if (!this.sheetsClient || !this.currentConfig) return null;
     try {
       const response = await this.sheetsClient.spreadsheets.values.get({
@@ -256,8 +368,8 @@ export class GoogleSheetsService {
         }
       }
       return null;
-    } catch (error: any) {
-      getLogger().warn(`Failed to read latest KEY_ID from Sheets: ${error?.message || error}`);
+    } catch {
+      getLogger().warn('Failed to read latest KEY_ID from Sheets');
       return null;
     }
   }
@@ -268,15 +380,26 @@ export class GoogleSheetsService {
    * Unlike the resume-marker convenience read, failures are surfaced so a
    * recovery drain cannot mistake an unavailable read for an empty Sheet.
    */
-  async getExportedKeyIdState(): Promise<ExportedKeyIdState> {
+  async getExportedKeyIdState(destination?: ExportDestination): Promise<ExportedKeyIdState> {
+    this.assertCurrentDestination(destination);
     if (!this.sheetsClient || !this.currentConfig) {
       throw new Error('Google Sheets client not initialized');
     }
-    const response = await this.sheetsClient.spreadsheets.values.get({
-      spreadsheetId: this.currentConfig.spreadsheetId,
-      range: `${WORKSHEET_NAME}!${COLUMN.KEY_ID}2:${COLUMN.KEY_ID}`,
-      valueRenderOption: 'UNFORMATTED_VALUE',
-    });
+    const metric = activeExport.getStore();
+    const started = exportSpan(metric);
+    let response;
+    if (metric) observe(() => metric.invoke('key', this.telemetryDestination()));
+    try {
+      response = await this.sheetsClient.spreadsheets.values.get({
+        spreadsheetId: this.currentConfig.spreadsheetId,
+        range: `${WORKSHEET_NAME}!${COLUMN.KEY_ID}2:${COLUMN.KEY_ID}`,
+        valueRenderOption: 'UNFORMATTED_VALUE',
+      });
+    } catch (error) {
+      if (metric) observe(() => metric.failed('key'));
+      throw error;
+    } finally { endExportSpan(metric, 'key', started); }
+    if (metric) observe(() => metric.read('key', response.data.values));
     const ids = new Set<string>();
     let latestKeyId: string | null = null;
     for (const row of response.data.values || []) {
@@ -298,7 +421,117 @@ export class GoogleSheetsService {
    * destination range so the caller (MonitoringEngine) can log the export
    * block and advance the Resume Marker.
    */
-  async appendTransactions(transactions: Transaction[]): Promise<ExportResult> {
+  private exportGrid(destination: ExportDestination, firstRow: number, lastRow?: number) {
+    return { sheetId: destination.worksheetId, startRowIndex: firstRow - 1,
+      ...(lastRow !== undefined && { endRowIndex: lastRow }), startColumnIndex: 1, endColumnIndex: 5 };
+  }
+
+  private async readExportGrid(destination: ExportDestination, firstRow: number,
+    render: 'FORMULA' | 'UNFORMATTED_VALUE' | 'FORMATTED_VALUE', phase: 'key' | 'insertion', lastRow?: number, markerOnly = false): Promise<unknown[][]> {
+    const { client } = this.requireContext(destination);
+    const gridRange = this.exportGrid(destination, firstRow, lastRow);
+    if (markerOnly) {
+      gridRange.startColumnIndex = 3;
+      gridRange.endColumnIndex = 4;
+    }
+    const metric = activeExport.getStore();
+    const started = exportSpan(metric);
+    try {
+      if (metric) observe(() => metric.invoke(phase, this.telemetryDestination()));
+      const response = await client.spreadsheets.values.batchGetByDataFilter({
+        spreadsheetId: destination.spreadsheetId,
+        requestBody: { dataFilters: [{ gridRange }], valueRenderOption: render },
+      });
+      const matches = response.data?.valueRanges;
+      if (response.data?.spreadsheetId !== destination.spreadsheetId || matches?.length !== 1
+        || matches[0].dataFilters?.length !== 1
+        || !this.matchesGrid(matches[0].dataFilters[0].gridRange, gridRange)
+        || !matches[0].valueRange) throw new DurableExportHold();
+      const rows = matches[0].valueRange.values ?? [];
+      if (!Array.isArray(rows) || rows.some(row => !Array.isArray(row))) throw new DurableExportHold();
+      if (metric) observe(() => metric.read(phase, rows));
+      return rows;
+    } catch (error) {
+      if (metric) observe(() => metric.failed(phase));
+      if (error instanceof DurableExportHold) throw error;
+      throw new Error('Durable worksheet read failed');
+    } finally { endExportSpan(metric, phase, started); }
+  }
+
+  private async verifyDurableDestination(destination: ExportDestination): Promise<void> {
+    const metric = activeExport.getStore();
+    const started = exportSpan(metric);
+    try {
+      if (metric) observe(() => metric.invoke('validation', this.telemetryDestination()));
+      await this.verifyDestination(destination);
+    } catch (error) {
+      if (metric) observe(() => metric.failed('validation'));
+      throw error;
+    } finally { endExportSpan(metric, 'validation', started); }
+  }
+
+  private matchesGrid(actual: Record<string, unknown> | undefined, expected: ReturnType<GoogleSheetsService['exportGrid']>) {
+    return actual && Object.entries(expected).every(([key, value]) => actual[key] === value)
+      && Object.keys(actual).every(key => Object.prototype.hasOwnProperty.call(expected, key));
+  }
+
+  async locateDurableExport(destination: ExportDestination, payloads: readonly ExportPayload[]): Promise<number> {
+    await this.verifyDurableDestination(destination);
+    const rows = await this.readExportGrid(destination, 2, 'UNFORMATTED_VALUE', 'insertion');
+    const keys = new Set(payloads.map(row => row[2]));
+    if (keys.size !== payloads.length || rows.some(row => keys.has(String(row[2] ?? '').trim().toUpperCase()))) {
+      throw new DurableExportHold();
+    }
+    const isEmpty = (cell: unknown) => cell === undefined || cell === null || cell === '';
+    const found = rows.findIndex(row => isEmpty(row[0]) || String(row[0]).trim() === '');
+    const index = found < 0 ? rows.length : found;
+    const firstRow = index + 2;
+    const target = await this.readExportGrid(destination, firstRow, 'FORMULA', 'insertion', firstRow + payloads.length - 1);
+    if (target.some(row => row.some(cell => !isEmpty(cell)))) throw new DurableExportHold();
+    return firstRow;
+  }
+
+  async confirmDurableExport(destination: ExportDestination, intent: ExportIntent): Promise<void> {
+    await this.verifyDurableDestination(destination);
+    const rows = await this.readExportGrid(destination, 2, 'UNFORMATTED_VALUE', 'key');
+    const keys = new Map<string, number>();
+    for (const row of rows) {
+      const key = String(row[2] ?? '').trim().toUpperCase();
+      keys.set(key, (keys.get(key) ?? 0) + 1);
+    }
+    for (const [index, { payload }] of intent.rows.entries()) {
+      const remote = rows[intent.first_row - 2 + index];
+      if (keys.get(payload[2]) !== 1 || remote?.length !== payload.length
+        || !payload.every((value, cell) => remote[cell] === value)) throw new DurableExportHold();
+    }
+  }
+
+  async sendDurableExport(destination: ExportDestination, intent: ExportIntent, admit: () => void): Promise<void> {
+    const { client } = this.requireContext(destination);
+    const gridRange = this.exportGrid(destination, intent.first_row, intent.last_row);
+    const rows = intent.rows.map(row => row.payload);
+    const metric = activeExport.getStore();
+    admit();
+    const started = exportSpan(metric);
+    try {
+      if (metric) observe(() => metric.invoke('write', this.telemetryDestination(), rows));
+      const { data } = await client.spreadsheets.values.batchUpdateByDataFilter({
+        spreadsheetId: destination.spreadsheetId,
+        requestBody: { valueInputOption: 'USER_ENTERED', data: [{ dataFilter: { gridRange }, values: rows }] },
+      }, { retry: false });
+      const acknowledgement = data?.responses?.[0];
+      if (data?.spreadsheetId !== destination.spreadsheetId || data.responses?.length !== 1
+        || !this.matchesGrid(acknowledgement?.dataFilter?.gridRange, gridRange)
+        || acknowledgement.updatedRows !== rows.length || acknowledgement.updatedColumns !== 4
+        || acknowledgement.updatedCells !== rows.length * 4
+        || acknowledgement.updatedRange !== `MASTER!B${intent.first_row}:E${intent.last_row}`) throw new DurableExportHold();
+    } catch (error) {
+      if (metric) observe(() => metric.failed('write'));
+      throw new DurableExportHold();
+    } finally { endExportSpan(metric, 'write', started); }
+  }
+
+  async appendTransactions(transactions: Transaction[], admission?: WriteAdmission, destination?: ExportDestination): Promise<ExportResult> {
     if (!this.sheetsClient || !this.currentConfig) {
       throw new Error('Google Sheets client not initialized');
     }
@@ -307,36 +540,51 @@ export class GoogleSheetsService {
     }
     
     const logger = getLogger();
+    this.assertCurrentDestination(destination);
+    const client = this.sheetsClient;
+    const spreadsheetId = this.currentConfig.spreadsheetId;
     const startRow = await this.findInsertionRow();
+    if (destination) {
+      admission?.check();
+      await this.verifyDestination(destination);
+    }
+    this.assertCurrentDestination(destination);
+    if (destination && (client !== this.sheetsClient || spreadsheetId !== this.currentConfig.spreadsheetId)) {
+      throw new DestinationAdmissionError('Export client changed before update');
+    }
+    const metric = activeExport.getStore();
+    const payloadStarted = exportSpan(metric);
     const endRow = startRow + transactions.length - 1;
     const destinationRange = `${WORKSHEET_NAME}!${COLUMN.USER_ID}${startRow}:${COLUMN.TIME_STAMP}${endRow}`;
-    const rows = transactions.map(t => this.formatRow(t));
-    
-    logger.info(
-      '\n========== [SHEETS EXPORT] ==========\n' +
-      `  Spreadsheet ID    : ${this.currentConfig.spreadsheetId}\n` +
-      `  Spreadsheet Name  : ${this.currentConfig.spreadsheetTitle || '(unknown)'}\n` +
-      `  Worksheet Name    : ${WORKSHEET_NAME}\n` +
-      `  Destination Range : ${destinationRange}\n` +
-      `  Starting Row      : ${startRow}\n` +
-      `  Ending Row        : ${endRow}\n` +
-      `  Rows Written      : ${transactions.length}\n` +
-      '======================================'
-    );
-    
+    let rows: ReturnType<GoogleSheetsService['formatRow']>[];
     try {
-      await this.sheetsClient.spreadsheets.values.update({
-        spreadsheetId: this.currentConfig.spreadsheetId,
-        range: destinationRange,
-        valueInputOption: 'USER_ENTERED',
-        requestBody: { values: rows }
-      });
+      rows = transactions.map(t => this.formatRow(t));
+    } finally { endExportSpan(metric, 'payload', payloadStarted); }
+    
+    logger.info(`[SHEETS EXPORT] rows=${transactions.length} startRow=${startRow} endRow=${endRow}`);
+
+    admission?.check();
+    try {
+      const writeStarted = exportSpan(metric);
+      if (metric) observe(() => metric.invoke('write', this.telemetryDestination(), rows));
+      try {
+        await client.spreadsheets.values.update({
+          spreadsheetId,
+          range: destinationRange,
+          valueInputOption: 'USER_ENTERED',
+          requestBody: { values: rows }
+        });
+      } catch (error) {
+        admission?.unresolved();
+        if (metric) observe(() => metric.failed('write'));
+        throw error;
+      } finally { endExportSpan(metric, 'write', writeStarted); }
       logger.info(`[SHEETS EXPORT] Export Result : SUCCESS`);
     } catch (error: any) {
-      logger.error(`[SHEETS EXPORT] Export Result : FAILED — ${error?.message || error}`);
+      logger.error('[SHEETS EXPORT] Export Result : FAILED');
       throw error;
     }
-    
+
     getLogger().success(`Exported ${transactions.length} transactions`);
     return {
       startRow, endRow,

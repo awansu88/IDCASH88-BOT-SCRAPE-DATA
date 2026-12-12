@@ -1,0 +1,3 @@
+f66d1bc4d405942e8210061d6ea23450e7ca767002560cffc75fd7cd51d2b6df  scripts/support/p2a-t01-r2/ipc-handlers.ts.patch
+f5387fa724c72319bdea9f28be9882d8059cbfb5e35fc070cc8c8894b15ac413  scripts/support/p2a-t01-r2/monitoring-engine.ts.patch
+5022547521428a9288d17fc4666c8474f015d75ee4ced76e1de095d7eb4b18cb  scripts/support/p2a-t01-r2/pending-export-recovery.ts.patch

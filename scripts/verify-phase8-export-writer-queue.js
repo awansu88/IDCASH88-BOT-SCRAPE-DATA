@@ -130,11 +130,11 @@ const deferred = () => {
   const hookBody = engineSource.slice(engineSource.indexOf('async recoverPendingExports'), engineSource.indexOf('private setState'));
   assert.match(hookBody, /this\.exportWriterQueue\.enqueue/);
   assert.ok(!hookBody.includes('pendingExportRecovery.recover'));
-  assert.match(engineSource, /recoverPendingExports\(\{ force: true \}\)/);
+  assert.match(engineSource, /recoverPendingExports\(\{ force: true \}, 'startup',/);
   const cycleBody = engineSource.slice(engineSource.indexOf('private async runMonitoringCycle'), engineSource.indexOf('private async processFilter'));
-  assert.match(cycleBody, /await this\.recoverPendingExports\(\)/);
+  assert.match(cycleBody, /await this\.recoverPendingExports\(\{\}, 'cycle', cycleCorrelation\)/);
   const exportBody = engineSource.slice(engineSource.indexOf('private async exportBuffer'), engineSource.indexOf('private async updateExportStats'));
-  assert.match(exportBody, /await this\.recoverPendingExports\(\)/);
+  assert.match(exportBody, /await this\.recoverPendingExports\(\{\}, trigger, correlation\)/);
   assert.ok(!exportBody.includes('insertTransactions'));
 
   // R: PendingExportRecovery remains the only production append caller.
@@ -146,7 +146,7 @@ const deferred = () => {
     path.relative(ROOT, file).split(path.sep).join('/')
   );
   assert.deepEqual(relativeAppendCallers, ['src/main/services/pending-export-recovery.ts']);
-  assert.match(recoverySource, /googleSheetsService\.appendTransactions\(missing\)/);
+  assert.match(recoverySource, /googleSheetsService\.appendTransactions\(missing, admission, destination\)/);
 
   // S-V: Phase 10 owns one Legacy source and activates the Phase 9 pool via cycle selection.
   assert.match(engineSource, /new LegacyBrowserSourceAdapter\(playwrightService\)/);

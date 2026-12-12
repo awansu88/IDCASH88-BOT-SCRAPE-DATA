@@ -1,3 +1,8 @@
+import { DurableExportHold } from './durable-export-store';
+import { DestinationAdmissionError, type ExportDestination } from './export-destination';
+import { WriteAdmissionClosed, type WriteAdmission } from './monitoring-lifecycle';
+import { activeExport, endExportSpan, exportSpan } from '../diagnostics/export-performance';
+import { observe } from '../diagnostics/page-performance';
 import { GoogleSheetsService } from './google-sheets-service';
 import { SQLiteService } from './sqlite-service';
 import { getLogger } from './logger-service';
@@ -33,7 +38,7 @@ export class PendingExportRecovery {
     private now: () => number = Date.now,
   ) {}
 
-  recover(options: { force?: boolean; batchSize?: number } = {}): Promise<PendingRecoveryResult> {
+  recover(options: { force?: boolean; batchSize?: number; admission?: WriteAdmission; destination?: ExportDestination } = {}): Promise<PendingRecoveryResult> {
     if (this.inFlight) {
       getLogger().info('[PENDING RECOVERY] skipped: recovery already running');
       return Promise.resolve(this.emptyResult('RUNNING'));
@@ -42,7 +47,7 @@ export class PendingExportRecovery {
       return this.pendingCountResult('BACKOFF');
     }
 
-    const operation = this.drain(Math.max(1, options.batchSize || 1000));
+    const operation = this.drain(Math.max(1, options.batchSize || 1000), options.admission, options.destination);
     this.inFlight = operation;
     operation.finally(() => {
       if (this.inFlight === operation) this.inFlight = null;
@@ -50,7 +55,12 @@ export class PendingExportRecovery {
     return operation;
   }
 
-  private async drain(batchSize: number): Promise<PendingRecoveryResult> {
+  private async drain(batchSize: number, admission?: WriteAdmission, destination?: ExportDestination): Promise<PendingRecoveryResult> {
+    if (this.sqliteService.usesDurableExport?.()) {
+      if (!destination) throw new DurableExportHold();
+      return this.googleSheetsService.withExportContext(destination,
+        () => this.drainDurably(batchSize, admission, destination));
+    }
     const startedAt = this.now();
     const logger = getLogger();
     if (this.shouldStop()) return this.pendingCountResult('STOPPED');
@@ -58,7 +68,19 @@ export class PendingExportRecovery {
       logger.info('[PENDING RECOVERY] deferred: Google Sheets unavailable');
       return this.pendingCountResult('SHEETS_UNAVAILABLE');
     }
-    const pending = await this.sqliteService.getPendingExports();
+    if (destination) {
+      await this.googleSheetsService.verifyDestination(destination);
+      if (this.shouldStop()) return this.pendingCountResult('STOPPED');
+    }
+    const metric = activeExport.getStore();
+    const pendingStarted = exportSpan(metric);
+    let pending: Awaited<ReturnType<SQLiteService['getPendingExports']>>;
+    try {
+      pending = await (destination ? this.sqliteService.getPendingExports(destination) : this.sqliteService.getPendingExports());
+    } finally {
+      endExportSpan(metric, 'pending', pendingStarted);
+    }
+    if (metric) observe(() => { metric.pendingDepth = metric.selected = pending.length; });
     if (this.shouldStop()) return this.resultWithPending('STOPPED', pending.length);
 
     const result: PendingRecoveryResult = {
@@ -74,7 +96,7 @@ export class PendingExportRecovery {
     let remoteKeyIds: Set<string>;
     let latestRemoteKeyId: string | null;
     try {
-      const remoteState = await this.googleSheetsService.getExportedKeyIdState();
+      const remoteState = await this.googleSheetsService.getExportedKeyIdState(destination);
       remoteKeyIds = remoteState.keyIds;
       latestRemoteKeyId = remoteState.latestKeyId;
     } catch {
@@ -96,19 +118,25 @@ export class PendingExportRecovery {
 
       try {
         if (alreadyRemote.length > 0) {
-          await this.sqliteService.updateExportStatus(
-            alreadyRemote.map(t => t.transactionFingerprint), 'exported'
-          );
+          const finalizeStarted = exportSpan(metric);
+          try {
+            await this.sqliteService.updateExportStatus(
+              alreadyRemote.map(t => t.transactionFingerprint), 'exported', ...(destination ? [destination] as const : [] as const)
+            );
+          } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
           result.reconciled += alreadyRemote.length;
           // The last non-empty Sheet row is authoritative. Never infer a
           // latest marker from process_date ordering of pending SQLite rows.
           if (latestRemoteKeyId) {
-            await this.sqliteService.saveResumeMarker(latestRemoteKeyId);
+            const markerStarted = exportSpan(metric);
+            try { await this.sqliteService.saveResumeMarker(latestRemoteKeyId, ... (destination ? [destination] : [])); }
+            finally { endExportSpan(metric, 'marker', markerStarted); }
           }
         }
       } catch {
         result.failureClass = 'LOCAL_FINALIZATION';
         this.scheduleBackoff();
+        admission?.unresolved('REMOTE_MATCH_FINALIZATION');
         logger.error('[PENDING RECOVERY] failure=LOCAL_FINALIZATION stage=remote-reconciliation');
         break;
       }
@@ -119,7 +147,7 @@ export class PendingExportRecovery {
         break;
       }
       try {
-        await this.googleSheetsService.appendTransactions(missing);
+        await this.googleSheetsService.appendTransactions(missing, admission, destination);
         result.appended += missing.length;
         for (const transaction of missing) {
           remoteKeyIds.add(this.keyId(transaction.transactionFingerprint));
@@ -128,35 +156,140 @@ export class PendingExportRecovery {
         // Keep its row-order marker state current so a later already-remote
         // batch cannot regress the marker to the pre-append latest KEY_ID.
         latestRemoteKeyId = this.keyId(missing[missing.length - 1].transactionFingerprint);
-      } catch {
+      } catch (error) {
+        if (error instanceof DestinationAdmissionError) throw error;
+        if (error instanceof WriteAdmissionClosed) {
+          result.skipped = 'STOPPED';
+          break;
+        }
         result.failureClass = 'SHEETS_APPEND';
         this.scheduleBackoff();
         logger.warn('[PENDING RECOVERY] failure=SHEETS_APPEND stage=batch-write');
         break;
       }
 
+      let finalizationStage: 'EXPORT_STATUS' | 'RESUME_MARKER' = 'EXPORT_STATUS';
       try {
-        await this.sqliteService.updateExportStatus(
-          missing.map(t => t.transactionFingerprint), 'exported'
-        );
+        const finalizeStarted = exportSpan(metric);
+        try {
+          await this.sqliteService.updateExportStatus(
+            missing.map(t => t.transactionFingerprint), 'exported', ...(destination ? [destination] as const : [] as const)
+          );
+        } finally { endExportSpan(metric, 'finalize', finalizeStarted); }
         result.reconciled += missing.length;
+        finalizationStage = 'RESUME_MARKER';
         const marker = this.keyId(missing[missing.length - 1].transactionFingerprint);
-        await this.sqliteService.saveResumeMarker(marker);
+        const markerStarted = exportSpan(metric);
+        try { await this.sqliteService.saveResumeMarker(marker, ...(destination ? [destination] : [])); }
+        finally { endExportSpan(metric, 'marker', markerStarted); }
       } catch {
         result.failureClass = 'LOCAL_FINALIZATION';
         this.scheduleBackoff();
+        admission?.unresolved(finalizationStage);
         logger.error('[PENDING RECOVERY] failure=LOCAL_FINALIZATION stage=post-append');
         break;
       }
     }
 
-    result.remaining = await this.sqliteService.getPendingExportCount();
+    const countStarted = exportSpan(metric);
+    try { result.remaining = await this.sqliteService.getPendingExportCount(); }
+    finally { endExportSpan(metric, 'pending', countStarted); }
     if (!result.failureClass && result.skipped !== 'STOPPED') this.resetBackoff();
     logger.info(
       `[PENDING RECOVERY] complete found=${result.pendingFound}, alreadyRemote=${result.alreadyRemote}, ` +
       `appended=${result.appended}, reconciled=${result.reconciled}, remaining=${result.remaining}, ` +
       `durationMs=${this.now() - startedAt}`
     );
+    return result;
+  }
+
+  private async drainDurably(batchSize: number, admission: WriteAdmission | undefined,
+    destination: ExportDestination): Promise<PendingRecoveryResult> {
+    if (!admission) throw new DurableExportHold();
+    if (this.shouldStop()) return this.pendingCountResult('STOPPED');
+    if (!this.googleSheetsService.isConnected()) return this.pendingCountResult('SHEETS_UNAVAILABLE');
+    const store = this.sqliteService.durableExport();
+    const metric = activeExport.getStore();
+    let result: PendingRecoveryResult = this.emptyResult(null);
+    let unresolvedRecovery = false;
+    let localFinalization = false;
+    try {
+      admission.check();
+      this.sqliteService.assertHistoricalExportClear();
+      const pendingStarted = exportSpan(metric);
+      const pending = await this.sqliteService.getPendingExports(destination)
+        .finally(() => endExportSpan(metric, 'pending', pendingStarted));
+      result = this.resultWithPending(null, pending.length);
+      result.pendingFound = pending.length;
+      if (metric) observe(() => { metric.pendingDepth = metric.selected = pending.length; });
+      const active = store.active(destination);
+      const recovered = new Set<string>();
+      if (active?.state === 'PREPARED') {
+        admission.check();
+        store.transition(active.id, 'NOT_SENT');
+      } else if (active) {
+        unresolvedRecovery = true;
+        if (active.state === 'UNRESOLVED') {
+          store.assertUnambiguousKeys(active.rows);
+          await this.googleSheetsService.confirmDurableExport(destination, active);
+          store.acknowledge(active.id);
+        }
+        localFinalization = true;
+        const finalizeStarted = exportSpan(metric);
+        try { store.finalize(active.id, destination); }
+        finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+        localFinalization = false;
+        unresolvedRecovery = false;
+        active.rows.forEach(row => recovered.add(row.fingerprint));
+        result.alreadyRemote = result.reconciled = active.rows.length;
+      }
+      const remaining = pending.filter(row => !recovered.has(row.transactionFingerprint));
+      for (let offset = 0; offset < remaining.length; offset += batchSize) {
+        admission.check();
+        const batch = remaining.slice(offset, offset + batchSize);
+        const payloadStarted = exportSpan(metric);
+        const payload = store.payloads(batch, destination).map(row => row.payload);
+        endExportSpan(metric, 'payload', payloadStarted);
+        const startRow = await this.googleSheetsService.locateDurableExport(destination, payload);
+        admission.check();
+        const intent = store.prepare(destination, startRow, batch);
+        let admitted = false;
+        try {
+          await this.googleSheetsService.sendDurableExport(destination, intent, () => {
+            admission.check();
+            store.transition(intent.id, 'UNRESOLVED');
+            admitted = true;
+          });
+        } catch (error) {
+          if (!admitted) store.transition(intent.id, 'NOT_SENT');
+          if (admitted) throw new DurableExportHold();
+          throw error;
+        }
+        result.appended += batch.length;
+        const finalizeStarted = exportSpan(metric);
+        localFinalization = true;
+        try {
+          store.acknowledge(intent.id);
+          store.finalize(intent.id, destination);
+        }
+        catch { throw new DurableExportHold(); }
+        finally { endExportSpan(metric, 'finalize', finalizeStarted); }
+        localFinalization = false;
+        result.reconciled += batch.length;
+      }
+      this.resetBackoff();
+    } catch (error) {
+      if (error instanceof WriteAdmissionClosed) result.skipped = 'STOPPED';
+      else {
+        if (error instanceof DurableExportHold || error instanceof DestinationAdmissionError || unresolvedRecovery) admission.unresolved();
+        result.failureClass = localFinalization ? 'LOCAL_FINALIZATION' : 'SHEETS_APPEND';
+        this.scheduleBackoff();
+      }
+    }
+    const countStarted = exportSpan(metric);
+    try { result.remaining = await this.sqliteService.getPendingExportCount(); }
+    finally { endExportSpan(metric, 'pending', countStarted); }
+    if (metric && metric.pendingDepth === null) observe(() => { metric.pendingDepth = result.remaining; });
     return result;
   }
 
@@ -177,7 +310,13 @@ export class PendingExportRecovery {
   }
 
   private async pendingCountResult(skipped: PendingRecoveryResult['skipped']): Promise<PendingRecoveryResult> {
-    return this.resultWithPending(skipped, await this.sqliteService.getPendingExportCount());
+    const metric = activeExport.getStore();
+    const pendingStarted = exportSpan(metric);
+    try {
+      const count = await this.sqliteService.getPendingExportCount();
+      if (metric) observe(() => { metric.pendingDepth = count; });
+      return this.resultWithPending(skipped, count);
+    } finally { endExportSpan(metric, 'pending', pendingStarted); }
   }
 
   private resultWithPending(

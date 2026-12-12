@@ -1,8 +1,13 @@
+import type { ExportDestination } from './export-destination';
+import { WriteAdmissionClosed, type WriteAdmission } from './monitoring-lifecycle';
+import { activeExport, type ExportMeasurement } from '../diagnostics/export-performance';
+import { observe } from '../diagnostics/page-performance';
 import { PendingExportRecovery, PendingRecoveryResult } from './pending-export-recovery';
 
 export interface ExportDrainOptions {
   force?: boolean;
   batchSize?: number;
+  destination?: ExportDestination;
 }
 
 /**
@@ -17,12 +22,21 @@ export class ExportWriterQueue {
 
   constructor(private pendingExportRecovery: PendingExportRecovery) {}
 
-  enqueue(options: ExportDrainOptions = {}): Promise<PendingRecoveryResult> {
-    const recoveryOptions = { ...options };
-    const request = this.tail.then(() => this.pendingExportRecovery.recover(recoveryOptions));
+  enqueue(options: ExportDrainOptions = {}, metric?: ExportMeasurement, admission?: WriteAdmission): Promise<PendingRecoveryResult> {
+    const recoveryOptions = { ...options, ...(admission && { admission }) };
+    const request = this.tail.then(() => {
+      try { admission?.check(); } catch (error) {
+        if (!(error instanceof WriteAdmissionClosed)) throw error;
+        return { pendingFound: 0, alreadyRemote: 0, appended: 0, reconciled: 0,
+          remaining: null, skipped: 'STOPPED' as const, failureClass: null };
+      }
+      if (!metric) return this.pendingExportRecovery.recover(recoveryOptions);
+      observe(() => metric.begin());
+      return activeExport.run(metric, () => this.pendingExportRecovery.recover(recoveryOptions));
+    });
     this.tail = request.then(
-      () => undefined,
-      () => undefined,
+      result => { if (metric) observe(() => metric.publish(result)); },
+      () => { if (metric) observe(() => metric.publish()); },
     );
     return request;
   }

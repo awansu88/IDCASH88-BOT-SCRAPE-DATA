@@ -130,9 +130,12 @@ async function filterCases(){
 }
 async function configurationCases(){
   const {FilterManager}=require(path.join(dist,'main/services/filter-manager'));
-  const manager=new FilterManager({saveFilterProfiles:async profiles=>{
-    if(profiles.length)assert.strictEqual(profiles[0].name,profile.name);
-  }});
+  let committedProfiles=[];
+  const manager=new FilterManager({loadConfiguration:()=>({filterProfiles:committedProfiles}),
+    commitConfiguration:({filterProfiles})=>{
+      if(filterProfiles.length)assert.strictEqual(filterProfiles[0].name,profile.name);
+      committedProfiles=filterProfiles;
+    }});
   const saved=await manager.createProfile(profile);assert.strictEqual(saved.name,profile.name);
   await manager.updateProfile(saved.id,{agent:profile.agent});assert.strictEqual(manager.getAllProfiles()[0].agent,profile.agent);
   await manager.deleteProfile(saved.id);await assert.rejects(()=>manager.deleteProfile(secrets[6]));check();
@@ -158,6 +161,8 @@ async function fastCases(){
     assert.strictEqual(result.terminationReason,scenario==='valid'?'MAX_SCAN_REACHED':scenario==='login'?'SESSION_EXPIRED':'UNSAFE_RESPONSE');check();
   }
 }
+const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t06/integrity');
+const { hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 // Ignore only checkout newline conversion; every other source byte remains protected.
 const normalizeNewlines=source=>source.replace(/\r\n/g,'\n');
 function assertProtected(actual,expected,message){
@@ -173,9 +178,13 @@ function assertProtected(actual,expected,message){
   const baseline=file=>execFileSync('git',['show',`${reviewed}:${file}`],{cwd:root,encoding:'utf8'});
   for(const file of ['src/main/sources/deposit-column-resolver.ts','src/main/sources/deposit-table-layouts.ts',
     'src/main/services/fingerprint-generator.ts','src/main/services/central-ingest-service.ts','src/main/services/sqlite-service.ts',
-    'src/main/services/database-migration.ts','src/main/services/google-sheets-service.ts','src/main/services/pending-export-recovery.ts',
-    'src/main/sources/raw-http-html-parser.ts','src/main/sources/fast-http-source-adapter.ts'])
-    assertProtected(fs.readFileSync(path.join(root,file),'utf8'),baseline(file),'protected implementation changed: '+file);
+    'src/main/services/database-migration.ts','src/main/services/maintenance-service.ts','src/main/services/google-sheets-service.ts','src/main/services/pending-export-recovery.ts',
+    'src/main/sources/raw-http-html-parser.ts','src/main/sources/fast-http-source-adapter.ts']) {
+    const actual=fs.readFileSync(path.join(root,file),'utf8');
+    if (hasLifecycleException(file)) verifyLifecycleCandidate(root,file,reviewed,actual);
+    else if (hasException(file)) verifyCandidate(root,file,reviewed,actual);
+    else assertProtected(actual,baseline(file),'protected implementation changed: '+file);
+  }
   const parserFile='src/main/sources/deposit-page-parser.ts';
   const pureBody=source=>source.slice(source.indexOf('function amount('),source.indexOf('/** Allowlisted structural diagnostics'));
   assertProtected(pureBody(fs.readFileSync(path.join(root,parserFile),'utf8')),pureBody(baseline(parserFile)));

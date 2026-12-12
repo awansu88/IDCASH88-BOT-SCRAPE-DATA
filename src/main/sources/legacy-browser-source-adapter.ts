@@ -24,15 +24,22 @@ export class LegacyBrowserSourceAdapter implements SourceAdapter {
     const page = this.playwrightService.getPage();
     if (!page) throw new Error('Browser page not available');
 
+    const stopped = (): SourceScanResult => ({
+      transactions: [], perPage: [], terminationReason: 'STOP_REQUESTED',
+      navigationFailure: false, lastPageScanned: 0, configuredMaxPage: request.maxPages,
+    });
+    if (request.shouldStop()) return stopped();
+
     await this.playwrightService.applyFilter(
       {
         name: request.filter.name,
         agent: request.filter.agent,
         depositType: request.filter.depositType,
       },
-      { manualDateMode: request.manualDateMode },
+      { manualDateMode: request.manualDateMode, shouldStop: request.shouldStop },
     );
 
+    if (request.shouldStop()) return stopped();
     request.onScanStart?.();
     const scanner = this.scannerFactory(page);
     scanner.setShouldStop(request.shouldStop);

@@ -32,7 +32,8 @@ const App: React.FC = () => {
     if (window.electron) {
       window.electron.onStateChange((state) => {
         setMonitoringState(state as any);
-        if (state === 'PAUSED' || state === 'IDLE') setIsMonitoring(false);
+        if (state === 'STARTING') setIsMonitoring(true);
+        if (state === 'PAUSED' || state === 'IDLE' || state === 'HOLD') setIsMonitoring(false);
       });
       window.electron.onStatsUpdate((stats) => setExportStats(stats));
     }

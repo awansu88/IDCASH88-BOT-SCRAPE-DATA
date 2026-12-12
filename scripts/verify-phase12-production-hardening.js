@@ -70,7 +70,7 @@ function harness(source={scan:async()=>scanResult('SESSION_EXPIRED')}, options={
   f.sheets.connect=async()=>{throw new Error('google startup failure')}; await assert.rejects(()=>f.engine.startMonitoring('https://panel.example'),/google startup failure/);
   assert.equal(f.engine.isMonitoring(),false);assert.equal(f.engine.getState(),'ERROR');assert.equal(f.engine.buffer.length,1);assert.equal(f.engine.resumeMarker,'KEEP');
   f.sheets.connect=async()=>{};f.engine.resolveResumeMarker=async()=>{};f.engine.recoverPendingExports=async()=>recovery();f.engine.runMonitoringLoop=async()=>{};
-  await f.engine.startMonitoring('https://panel.example');assert.equal(f.engine.isMonitoring(),true);f.engine.isRunning=false;
+  await f.engine.startMonitoring('https://panel.example');assert.equal(f.engine.isMonitoring(),true);await f.engine.stopMonitoring();
   for(const stage of ['resolve','recovery']) {f.engine.resolveResumeMarker=stage==='resolve'?async()=>{throw new Error('resume failure')}:async()=>{};
     f.engine.recoverPendingExports=stage==='recovery'?async()=>{throw new Error('recovery failure')}:async()=>recovery();await assert.rejects(()=>f.engine.startMonitoring('x'));
     assert.equal(f.engine.isMonitoring(),false);assert.equal(f.engine.getState(),'ERROR');}

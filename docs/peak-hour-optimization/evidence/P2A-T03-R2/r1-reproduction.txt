@@ -1,0 +1,10 @@
+R1 admitted payload mismatch
+R1 admitted destination mismatch
+R1 admitted missing member
+R1 admitted invalid position
+R1 admitted cross destination
+R1 admitted active exported
+R1 admitted finalized pending
+R1 admitted overlapping active ownership
+R1 admitted malformed payload
+R1 skipped startup: ready=true marker=true

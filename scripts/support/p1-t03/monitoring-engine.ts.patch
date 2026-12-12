@@ -1,0 +1,514 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index 6e6d4f4..f01cee7 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -1,3 +1,4 @@
++import { cycleClock, cycleFailure, type CycleMeasurement, type CyclePerformance, type ProfileObservation } from '../diagnostics/cycle-performance';
+ import type { ExportCorrelation, ExportPerformance, ExportTrigger } from '../diagnostics/export-performance';
+ import { Transaction, RawTransaction } from '../../types/transaction';
+ import { FilterProfile } from '../../types/filter-profile';
+@@ -111,6 +112,7 @@ export class MonitoringEngine {
+     sourceAdapter?: SourceAdapter,
+     private readonly pagePerformance?: PagePerformance,
+     private readonly exportPerformance?: ExportPerformance,
++    private readonly cyclePerformance?: CyclePerformance,
+   ) {
+     this.sourceAdapterOverride = sourceAdapter;
+     if (!sourceAdapter) {
+@@ -248,7 +250,7 @@ export class MonitoringEngine {
+     
+     this.panelUrl = panelUrl;
+     this.isRunning = true;
+-    const diagnostics = this.pagePerformance ?? this.exportPerformance;
++    const diagnostics = this.pagePerformance ?? this.exportPerformance ?? this.cyclePerformance;
+     if (diagnostics) this.performanceRun = observe(() => diagnostics.id());
+     this.pauseReason = null;
+     this.failurePolicy.reset();
+@@ -350,14 +352,17 @@ export class MonitoringEngine {
+   
+   private async runMonitoringLoop(): Promise<void> {
+     while (this.isRunning) {
++      const measurement = this.beginCycleObservation();
+       try {
+-        await this.runMonitoringCycle();
++        await this.runMonitoringCycle(measurement ?? null);
+         this.failurePolicy.reset();
+         
+         if (this.isRunning) {
+           this.setState('SLEEPING');
+           const interval = this.config?.monitoring.pollingInterval || 2;
+-          await this.sleep(interval * 1000);
++          const poll = measurement && observe(() => ({ start: performance.now(), time: new Date().toISOString() }));
++          try { await this.sleep(interval * 1000); }
++          finally { if (poll) observe(() => measurement.poll(poll.start, poll.time, interval * 1000, 'INTERVAL')); }
+         }
+       } catch (error) {
+         const context = error as { requestedMode?: SourceMode; effectiveMode?: SourceMode; filterName?: string; rowsHandedOff?: number };
+@@ -383,7 +388,11 @@ export class MonitoringEngine {
+           `retryInMs=${decision.retryInMs} ${modeFields}${sourceFields}`,
+           this.safeError(error),
+         );
+-        if (this.isRunning) await this.sleep(decision.retryInMs!);
++        if (this.isRunning) {
++          const poll = measurement && observe(() => ({ start: performance.now(), time: new Date().toISOString() }));
++          try { await this.sleep(decision.retryInMs!); }
++          finally { if (poll) observe(() => measurement.poll(poll.start, poll.time, decision.retryInMs!, 'BACKOFF')); }
++        }
+       }
+     }
+     
+@@ -427,191 +436,252 @@ export class MonitoringEngine {
+     }
+   }
+   
+-  private async runMonitoringCycle(): Promise<void> {
++  private beginCycleObservation(): CycleMeasurement | undefined {
++    const service = this.cyclePerformance;
++    if (!service) return undefined;
++    const ids = this.pagePerformance ?? this.exportPerformance ?? service;
++    const observation = observe(() => service.begin({ run: this.performanceRun, cycle: ids.id() }));
++    if (!observation) observe(() => service.sink.suppress());
++    return observation;
++  }
++
++  private async runMonitoringCycle(measurement: CycleMeasurement | null | undefined = this.beginCycleObservation()): Promise<void> {
+     const start = Date.now();
+-    this.processedInCycle.clear();
+-    
+-    // Reload config at the top of every cycle so Settings changes
+-    // (maxPageScan, initialSyncMode, manualDateMode, batchSize, etc.) take
+-    // effect on the NEXT cycle without requiring an app restart. This fixes
+-    // both Bug #2 (maxPageScan ignored after Settings change) and Bug #4
+-    // (Initial Sync OFF didn't restore incremental monitoring).
++    let observedCounters: typeof this.cycleCounters | undefined;
++    let outcome: ReturnType<typeof cycleFailure> = 'ERROR';
+     try {
+-      this.config = await this.configManager.loadAppConfig();
+-      getLogger().info(
+-        `Config reloaded: maxPageScan=${this.config.monitoring.maxPageScan}, ` +
+-        `initialSyncMode=${this.config.features.initialSyncMode === true}, ` +
+-        `manualDateMode=${this.config.features.manualDateMode !== false}, ` +
+-        `batchSize=${this.config.monitoring.batchSize}`
+-      );
+-    } catch (e: any) {
+-      getLogger().warn('Config reload failed — using previous in-memory config.', this.safeError(e));
+-    }
++      this.processedInCycle.clear();
+ 
+-    // Resolve once and retain the exact source for the entire cycle. Injected
+-    // adapters remain fixed for Phase 2–9 fixtures and never construct FAST.
+-    const selection = this.sourceAdapterOverride
+-      ? { requestedMode: 'LEGACY' as const, effectiveMode: 'LEGACY' as const,
+-          source: this.sourceAdapterOverride, reason: 'INJECTED' }
+-      : this.sourceModeSelector!.selectForCycle(this.config?.monitoring.sourceMode);
+-    const cycleSource = selection.source;
+-    const concurrency = sourceConcurrency(cycleSource);
+-    getLogger().info(`[SOURCE MODE] requested=${diagnosticCode(selection.requestedMode)} effective=${diagnosticCode(selection.effectiveMode)} reason=${diagnosticCode(selection.reason)} concurrency=${concurrency}`);
+-
+-    // One cycle-triggered attempt only; failures are retained in SQLite and
+-    // bounded backoff prevents API hammering on subsequent polling cycles.
+-    const diagnostics = this.pagePerformance;
+-    const correlationSource = diagnostics ?? this.exportPerformance;
+-    const run = this.performanceRun;
+-    const cycle = correlationSource && run ? observe(() => correlationSource.id()) : undefined;
+-    const cycleCorrelation = this.exportPerformance ? { run, cycle } : undefined;
+-    await this.recoverPendingExports({}, 'cycle', cycleCorrelation);
+-
+-    // Reset per-cycle counters (persisted counters unaffected).
+-    this.cycleCounters = {
+-      parsed: 0, validated: 0, duplicates: 0, rejected: 0,
+-      fingerprintsCreated: 0, buffered: 0, sqliteInserted: 0,
+-      sheetsAppended: 0, markedExported: 0
+-    };
+-    
+-    this.setState('LOADING_FILTERS');
+-    const filters = this.filterManager.getEnabledProfiles();
+-    
+-    if (filters.length === 0) return;
+-
+-    // [FILTER PROFILE] per-cycle availability tracking. Populated by the
+-    // per-filter catch below when applyFilter() throws a soft
+-    // `isProfileUnavailable` error. Never triggers a fallback; used only
+-    // for the operator-facing status log and the dashboard status card.
+-    const unavailableByIndex: Array<string | undefined> = new Array(filters.length);
+-    let appliedProfileCount = 0;
+-    
+-    // Every polling cycle always starts from Page 1 (iter-9 directive).
+-    // Adaptive scanning by Process Date has been removed — the panel is
+-    // ordered by Created At and Process Date is non-monotonic, so no
+-    // scan-ordering decision can be trusted based on it. The single
+-    // scan-termination signal is "first fully duplicated page" and is
+-    // driven by fingerprint + SQLite alone (see PageScanner.setDuplicateCheck).
+-    const initialSyncMode = this.config?.features.initialSyncMode === true;
+-    if (initialSyncMode) {
+-      getLogger().info('Initial Sync Mode ACTIVE — duplicate-page stop disabled; scan up to maxPageScan pages.');
+-    } else {
+-      getLogger().info('Incremental monitoring — scan stops at the first page where every row is already in SQLite.');
+-    }
+-    
+-    const batched = diagnostics && normalizeExportStrategy(this.config?.monitoring.exportStrategy) !== 'PER_PAGE';
+-    let nextFilterIndex = 0;
+-    let groupAbortRequested = false;
+-    let fatalError: any = null;
+-    const runWorker = async (): Promise<void> => {
+-      while (this.isRunning && !groupAbortRequested) {
+-        const index = nextFilterIndex++;
+-        if (index >= filters.length) return;
+-        const filter = filters[index];
++      // Reload config at the top of every cycle so Settings changes
++      // (maxPageScan, initialSyncMode, manualDateMode, batchSize, etc.) take
++      // effect on the NEXT cycle without requiring an app restart. This fixes
++      // both Bug #2 (maxPageScan ignored after Settings change) and Bug #4
++      // (Initial Sync OFF didn't restore incremental monitoring).
++      try {
++        this.config = await this.configManager.loadAppConfig();
++        getLogger().info(
++          `Config reloaded: maxPageScan=${this.config.monitoring.maxPageScan}, ` +
++          `initialSyncMode=${this.config.features.initialSyncMode === true}, ` +
++          `manualDateMode=${this.config.features.manualDateMode !== false}, ` +
++          `batchSize=${this.config.monitoring.batchSize}`
++        );
++      } catch (e: any) {
++        getLogger().warn('Config reload failed — using previous in-memory config.', this.safeError(e));
++      }
++
++      // Resolve once and retain the exact source for the entire cycle. Injected
++      // adapters remain fixed for Phase 2–9 fixtures and never construct FAST.
++      const sourceStarted = cycleClock(measurement);
++      const selection = this.sourceAdapterOverride
++        ? { requestedMode: 'LEGACY' as const, effectiveMode: 'LEGACY' as const,
++            source: this.sourceAdapterOverride, reason: 'INJECTED' }
++        : this.sourceModeSelector!.selectForCycle(this.config?.monitoring.sourceMode);
++      if (measurement) observe(() => {
++        measurement.span('source_selection_ms', sourceStarted);
++        measurement.selected(selection.requestedMode, selection.effectiveMode,
++          normalizeExportStrategy(this.config?.monitoring.exportStrategy));
++      });
++      const cycleSource = selection.source;
++      const concurrency = sourceConcurrency(cycleSource);
++      getLogger().info(`[SOURCE MODE] requested=${diagnosticCode(selection.requestedMode)} effective=${diagnosticCode(selection.effectiveMode)} reason=${diagnosticCode(selection.reason)} concurrency=${concurrency}`);
++
++      // One cycle-triggered attempt only; failures are retained in SQLite and
++      // bounded backoff prevents API hammering on subsequent polling cycles.
++      const diagnostics = this.pagePerformance;
++      const correlationSource = diagnostics ?? this.exportPerformance;
++      const run = measurement ? measurement.run : this.performanceRun;
++      const cycle = measurement?.id ?? (correlationSource && run ? observe(() => correlationSource.id()) : undefined);
++      const cycleCorrelation = this.exportPerformance ? { run, cycle } : undefined;
++      const recoveryStarted = cycleClock(measurement);
++      try {
++        const recovery = await this.recoverPendingExports({}, 'cycle', cycleCorrelation);
++        if (measurement) observe(() => measurement.recovered(recovery.appended, recovery.reconciled, recovery.remaining));
++      } finally { if (measurement) observe(() => measurement.span('cycle_recovery_ms', recoveryStarted)); }
++
++      // Reset per-cycle counters (persisted counters unaffected).
++      this.cycleCounters = {
++        parsed: 0, validated: 0, duplicates: 0, rejected: 0,
++        fingerprintsCreated: 0, buffered: 0, sqliteInserted: 0,
++        sheetsAppended: 0, markedExported: 0
++      };
++
++      observedCounters = this.cycleCounters;
++      this.setState('LOADING_FILTERS');
++      const filters = this.filterManager.getEnabledProfiles();
++      if (measurement) observe(() => measurement.profiles(filters.length));
++
++      if (filters.length === 0) {
++        outcome = 'EMPTY';
++        return;
++      }
++
++      // [FILTER PROFILE] per-cycle availability tracking. Populated by the
++      // per-filter catch below when applyFilter() throws a soft
++      // `isProfileUnavailable` error. Never triggers a fallback; used only
++      // for the operator-facing status log and the dashboard status card.
++      const unavailableByIndex: Array<string | undefined> = new Array(filters.length);
++      let appliedProfileCount = 0;
++
++      // Every polling cycle always starts from Page 1 (iter-9 directive).
++      // Adaptive scanning by Process Date has been removed — the panel is
++      // ordered by Created At and Process Date is non-monotonic, so no
++      // scan-ordering decision can be trusted based on it. The single
++      // scan-termination signal is "first fully duplicated page" and is
++      // driven by fingerprint + SQLite alone (see PageScanner.setDuplicateCheck).
++      const initialSyncMode = this.config?.features.initialSyncMode === true;
++      if (initialSyncMode) {
++        getLogger().info('Initial Sync Mode ACTIVE — duplicate-page stop disabled; scan up to maxPageScan pages.');
++      } else {
++        getLogger().info('Incremental monitoring — scan stops at the first page where every row is already in SQLite.');
++      }
++
++      const batched = diagnostics && normalizeExportStrategy(this.config?.monitoring.exportStrategy) !== 'PER_PAGE';
++      let nextFilterIndex = 0;
++      let groupAbortRequested = false;
++      let fatalError: any = null;
++      const runWorker = async (): Promise<void> => {
++        const worker = measurement && observe(() => measurement.worker());
+         try {
+-          const profile = diagnostics && run && cycle
+-            ? observe(() => diagnostics.profile(run, cycle, batched === true)) : undefined;
+-          const correlation = this.exportPerformance && cycleCorrelation
+-            ? profile?.correlation ?? { ...cycleCorrelation, profile: observe(() => this.exportPerformance!.id()) }
+-            : undefined;
+-          await this.processFilter(filter, cycleSource, () => groupAbortRequested, profile, correlation);
+-          appliedProfileCount++;
+-        } catch (error: any) {
+-          if (error && error.isProfileUnavailable) {
+-            unavailableByIndex[index] = filter.name;
+-            getLogger().warn(
+-              `[FILTER PROFILE] ${profileTag(filter.name)} — NOT AVAILABLE, SKIPPED. Continuing with remaining enabled profiles...`
+-            );
+-            continue;
+-          }
+-          // A concurrent acquisition error is cycle-fatal: request peer stop,
+-          // settle every already-running filter, and start no queued filter.
+-          if (error?.isCycleFatal || concurrency > 1) {
+-            groupAbortRequested = true;
+-            fatalError ??= error;
+-            getLogger().error(`Cycle aborted (fatal): ${profileTag(filter.name)}`, this.safeError(error));
+-            return;
++          while (this.isRunning && !groupAbortRequested) {
++            const index = nextFilterIndex++;
++            if (index >= filters.length) return;
++            const filter = filters[index];
++            let profileMeasurement: ProfileObservation | undefined;
++            let profileOutcome: 'COMPLETE' | 'UNAVAILABLE' | 'ERROR' = 'ERROR';
++            try {
++              const profile = diagnostics && run && cycle
++                ? observe(() => diagnostics.profile(run, cycle, batched === true)) : undefined;
++              const correlation = this.exportPerformance && cycleCorrelation
++                ? profile?.correlation ?? { ...cycleCorrelation, profile: observe(() => this.exportPerformance!.id()) }
++                : undefined;
++              if (measurement && worker) observe(() => {
++                profileMeasurement = measurement.startProfile(worker, index,
++                  profile?.correlation.profile ?? correlation?.profile ?? this.cyclePerformance!.id());
++              });
++              await this.processFilter(filter, cycleSource, () => groupAbortRequested, profile, correlation, profileMeasurement);
++              appliedProfileCount++;
++              profileOutcome = 'COMPLETE';
++            } catch (error: any) {
++              if (profileMeasurement) observe(() => { profileMeasurement!.outcome = cycleFailure(error); });
++              if (error && error.isProfileUnavailable) {
++                profileOutcome = 'UNAVAILABLE';
++                if (profileMeasurement) profileMeasurement.outcome = 'UNAVAILABLE';
++                unavailableByIndex[index] = filter.name;
++                getLogger().warn(
++                  `[FILTER PROFILE] ${profileTag(filter.name)} — NOT AVAILABLE, SKIPPED. Continuing with remaining enabled profiles...`
++                );
++                continue;
++              }
++              // A concurrent acquisition error is cycle-fatal: request peer stop,
++              // settle every already-running filter, and start no queued filter.
++              if (error?.isCycleFatal || concurrency > 1) {
++                groupAbortRequested = true;
++                fatalError ??= error;
++                getLogger().error(`Cycle aborted (fatal): ${profileTag(filter.name)}`, this.safeError(error));
++                return;
++              }
++              getLogger().error(`Filter error: ${profileTag(filter.name)}`, this.safeError(error));
++            } finally {
++              if (measurement) observe(() => measurement.finishProfile(worker ?? undefined, profileMeasurement, profileOutcome));
++            }
+           }
+-          getLogger().error(`Filter error: ${profileTag(filter.name)}`, this.safeError(error));
++        } finally {
++          if (measurement) observe(() => measurement.finishWorker(worker ?? undefined));
+         }
++      };
++      const schedulers: Promise<void>[] = [];
++      const dispatchStarted = cycleClock(measurement);
++      if (measurement && dispatchStarted !== undefined) observe(() => measurement.dispatchWorkers(dispatchStarted));
++      for (let worker = 0; worker < concurrency; worker++) schedulers.push(runWorker());
++      const barrierStarted = cycleClock(measurement);
++      try { await Promise.all(schedulers); }
++      finally { if (measurement) observe(() => measurement.barrier(barrierStarted)); }
++      if (fatalError) {
++        fatalError.requestedMode = selection.requestedMode;
++        fatalError.effectiveMode = selection.effectiveMode;
++        throw fatalError;
+       }
+-    };
+-    const schedulers: Promise<void>[] = [];
+-    for (let worker = 0; worker < concurrency; worker++) schedulers.push(runWorker());
+-    await Promise.all(schedulers);
+-    if (fatalError) {
+-      fatalError.requestedMode = selection.requestedMode;
+-      fatalError.effectiveMode = selection.effectiveMode;
+-      throw fatalError;
+-    }
+ 
+-    const unavailableProfileNames = unavailableByIndex.filter((name): name is string => name !== undefined);
++      const unavailableProfileNames = unavailableByIndex.filter((name): name is string => name !== undefined);
+ 
+-    // When every enabled profile in this cycle was unavailable, emit the
+-    // operator-required "no profile available" status. No fallback is
+-    // ever performed; the loop simply sleeps and retries next tick.
+-    const enabledCount = filters.length;
+-    if (enabledCount > 0 && appliedProfileCount === 0 && unavailableProfileNames.length === enabledCount) {
+-      getLogger().warn(
+-        '\n[FILTER PROFILE]\n' +
+-        '  No enabled payment profile is currently available.\n' +
+-        '  Monitoring skipped.\n' +
+-        '  Waiting for next polling cycle...'
+-      );
+-    }
+-    this.exportStats.unavailableProfiles = [...unavailableProfileNames];
+-    
+-    if (this.buffer.length > 0) {
+-      await this.exportBuffer('batch_end', cycleCorrelation);
+-    }
+-    
+-    await this.updateExportStats();
+-    
+-    // === PIPELINE AUDIT (operator-requested per-cycle log block) ===
+-    // Emits a plain-text summary of every stage's SUCCESS/FAILED count so
+-    // future production troubleshooting can happen without code changes.
+-    const c = this.cycleCounters;
+-    const parsedGE = c.parsed;
+-    const sheetsStatus = this.googleSheetsService.isConnected() ? 'connected' : 'DISCONNECTED (rows persisted to SQLite only)';
+-    getLogger().info(
+-      '\n========== PIPELINE AUDIT (this cycle) ==========\n' +
+-      `  Transactions Parsed              : ${parsedGE}\n` +
+-      `  Essential Field Check            : ${c.validated} passed, ${c.rejected} rejected\n` +
+-      `  Fingerprints Created             : ${c.fingerprintsCreated}\n` +
+-      `  Duplicates Skipped               : ${c.duplicates}\n` +
+-      `  Transactions Buffered            : ${c.buffered}\n` +
+-      `  SQLite Records Inserted          : ${c.sqliteInserted}\n` +
+-      `  Google Sheets Batch Appended     : ${c.sheetsAppended}\n` +
+-      `  Transactions Marked Exported     : ${c.markedExported}\n` +
+-      `  Google Sheets Connection         : ${sheetsStatus}\n` +
+-      `  Diagnostic Logging               : ${getLogger().isDiagEnabled() ? 'ENABLED' : 'disabled'}\n` +
+-      `  Fingerprints Loaded (init)       : ${this.exportStats.loadedFingerprints}\n` +
+-      `  Stored Transactions (SQLite)     : ${this.exportStats.storedTransactions}\n` +
+-      `  Export Queue (SQLite pending)    : ${this.exportStats.retryQueueCount}\n` +
+-      '===================================================='
+-    );
+-    
+-    // Explicit pipeline invariant check — the equation the operator requested:
+-    //   parsed = sqlite_inserted + duplicates_skipped + rejected
+-    //   sqlite_inserted = sheets_appended = marked_exported  (when Sheets connected)
+-    if (parsedGE > 0) {
+-      const equation = c.sqliteInserted + c.duplicates + c.rejected;
+-      if (equation !== parsedGE) {
++      // When every enabled profile in this cycle was unavailable, emit the
++      // operator-required "no profile available" status. No fallback is
++      // ever performed; the loop simply sleeps and retries next tick.
++      const enabledCount = filters.length;
++      if (enabledCount > 0 && appliedProfileCount === 0 && unavailableProfileNames.length === enabledCount) {
+         getLogger().warn(
+-          `Pipeline invariant deviation: parsed=${parsedGE} but ` +
+-          `(sqliteInserted=${c.sqliteInserted} + duplicates=${c.duplicates} + rejected=${c.rejected})=${equation}. ` +
+-          `Investigate silent-drop between stages.`
++          '\n[FILTER PROFILE]\n' +
++          '  No enabled payment profile is currently available.\n' +
++          '  Monitoring skipped.\n' +
++          '  Waiting for next polling cycle...'
+         );
+       }
+-      if (this.googleSheetsService.isConnected() && c.sheetsAppended !== c.sqliteInserted) {
+-        getLogger().warn(
+-          `Sheets append count mismatch: sqliteInserted=${c.sqliteInserted}, sheetsAppended=${c.sheetsAppended}. ` +
+-          `Some persisted transactions did not reach Google Sheets.`
+-        );
++      this.exportStats.unavailableProfiles = [...unavailableProfileNames];
++
++      if (this.buffer.length > 0) {
++        const exportStarted = cycleClock(measurement);
++        try { await this.exportBuffer('batch_end', cycleCorrelation); }
++        finally { if (measurement) observe(() => measurement.span('end_cycle_export_ms', exportStarted)); }
+       }
++
++      const statsStarted = cycleClock(measurement);
++      try { await this.updateExportStats(measurement ?? undefined); }
++      finally { if (measurement) observe(() => measurement.span('statistics_ms', statsStarted)); }
++
++      // === PIPELINE AUDIT (operator-requested per-cycle log block) ===
++      // Emits a plain-text summary of every stage's SUCCESS/FAILED count so
++      // future production troubleshooting can happen without code changes.
++      const c = this.cycleCounters;
++      const parsedGE = c.parsed;
++      const sheetsStatus = this.googleSheetsService.isConnected() ? 'connected' : 'DISCONNECTED (rows persisted to SQLite only)';
++      getLogger().info(
++        '\n========== PIPELINE AUDIT (this cycle) ==========\n' +
++        `  Transactions Parsed              : ${parsedGE}\n` +
++        `  Essential Field Check            : ${c.validated} passed, ${c.rejected} rejected\n` +
++        `  Fingerprints Created             : ${c.fingerprintsCreated}\n` +
++        `  Duplicates Skipped               : ${c.duplicates}\n` +
++        `  Transactions Buffered            : ${c.buffered}\n` +
++        `  SQLite Records Inserted          : ${c.sqliteInserted}\n` +
++        `  Google Sheets Batch Appended     : ${c.sheetsAppended}\n` +
++        `  Transactions Marked Exported     : ${c.markedExported}\n` +
++        `  Google Sheets Connection         : ${sheetsStatus}\n` +
++        `  Diagnostic Logging               : ${getLogger().isDiagEnabled() ? 'ENABLED' : 'disabled'}\n` +
++        `  Fingerprints Loaded (init)       : ${this.exportStats.loadedFingerprints}\n` +
++        `  Stored Transactions (SQLite)     : ${this.exportStats.storedTransactions}\n` +
++        `  Export Queue (SQLite pending)    : ${this.exportStats.retryQueueCount}\n` +
++        '===================================================='
++      );
++
++      // Explicit pipeline invariant check — the equation the operator requested:
++      //   parsed = sqlite_inserted + duplicates_skipped + rejected
++      //   sqlite_inserted = sheets_appended = marked_exported  (when Sheets connected)
++      if (parsedGE > 0) {
++        const equation = c.sqliteInserted + c.duplicates + c.rejected;
++        if (equation !== parsedGE) {
++          getLogger().warn(
++            `Pipeline invariant deviation: parsed=${parsedGE} but ` +
++            `(sqliteInserted=${c.sqliteInserted} + duplicates=${c.duplicates} + rejected=${c.rejected})=${equation}. ` +
++            `Investigate silent-drop between stages.`
++          );
++        }
++        if (this.googleSheetsService.isConnected() && c.sheetsAppended !== c.sqliteInserted) {
++          getLogger().warn(
++            `Sheets append count mismatch: sqliteInserted=${c.sqliteInserted}, sheetsAppended=${c.sheetsAppended}. ` +
++            `Some persisted transactions did not reach Google Sheets.`
++          );
++        }
++      }
++
++      getLogger().success(`Monitoring cycle completed in ${Date.now() - start}ms`);
++      outcome = !this.isRunning ? 'STOP_REQUESTED'
++        : appliedProfileCount === 0 && unavailableProfileNames.length === enabledCount ? 'UNAVAILABLE' : 'COMPLETE';
++    } catch (error) {
++      if (measurement) outcome = observe(() => cycleFailure(error)) ?? 'ERROR';
++      throw error;
++    } finally {
++      if (measurement) observe(() => measurement.finish(outcome, observedCounters,
++        this.pagePerformance?.sink.accounting, this.exportPerformance?.sink.accounting));
+     }
+-    
+-    getLogger().success(`Monitoring cycle completed in ${Date.now() - start}ms`);
+   }
+   
+   private async processFilter(
+@@ -620,6 +690,7 @@ export class MonitoringEngine {
+     groupShouldStop: () => boolean = () => false,
+     diagnostics?: ProfilePerformance,
+     correlation?: ExportCorrelation,
++    profileMeasurement?: ProfileObservation,
+   ): Promise<void> {
+     const filterStartedAt = Date.now();
+     // Propagate the manual-date preference from config into the service.
+@@ -673,6 +744,10 @@ export class MonitoringEngine {
+     let result: Awaited<ReturnType<SourceAdapter['scan']>>;
+     try {
+       result = diagnostics ? await pageProfile.run(diagnostics, () => source.scan(request)) : await source.scan(request);
++      if (profileMeasurement) observe(() => {
++        profileMeasurement.pages = result.perPage.length;
++        profileMeasurement.outcome = cycleFailure(result);
++      });
+ 
+       // PATCH 12 — Process every collected transaction FIRST, regardless of
+       // termination reason. Losing already-scanned rows because the pager
+@@ -821,9 +896,10 @@ export class MonitoringEngine {
+     }
+   }
+   
+-  private async updateExportStats(): Promise<void> {
++  private async updateExportStats(measurement?: CycleMeasurement): Promise<void> {
+     this.exportStats.pendingQueueCount = this.buffer.length;
+     this.exportStats.retryQueueCount = await this.sqliteService.getPendingExportCount();
++    if (measurement) observe(() => measurement.backlog(this.exportStats.retryQueueCount));
+     this.exportStats.successfulExportsToday = await this.sqliteService.getTodayExportCount();
+     this.exportStats.storedTransactions = await this.sqliteService.getStoredTransactionCount();
+     this.exportStats.loadedFingerprints = this.cachedFingerprints.size;

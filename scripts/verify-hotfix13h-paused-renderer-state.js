@@ -3,6 +3,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t06/integrity');
+const { frozen, hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 
 const ROOT = path.resolve(__dirname, '..');
 const BASE = 'd897b98f5f4d6633b32e148e65186a0669bacc05';
@@ -29,7 +31,9 @@ assert(tone.indexOf("state === 'PAUSED'") < tone.indexOf('!isMonitoring'));
 assert.match(startButton, /isMonitoring/);
 assert.match(startButton, /!validationResult\?\.canStartMonitoring/);
 assert.match(stopButton, /!isMonitoring/);
-assert.match(health, /isMonitoring\s+\? 'Running'\s+: 'Stopped'/);
+assert.match(health, /label=\{stateBadge.label\}/);
+assert.match(tone, /state === 'STOPPING'/);
+assert.match(tone, /state === 'HOLD'/);
 
 // G-H: retry/backoff and processing states never clear the running flag.
 assert.doesNotMatch(listener, /state === 'ERROR'/);
@@ -48,7 +52,6 @@ const changed = execFileSync('git', ['diff', '--name-only', BASE, '--'], { cwd: 
 const frozenBackend = [
   'src/main/services/monitoring-engine.ts',
   'src/main/services/monitoring-failure-policy.ts',
-  'src/main/ipc-handlers.ts',
   'src/main/preload.ts',
 ];
 // Phase 2 authorizes shared parsing, fail-safe acquisition and diagnostic redaction.
@@ -62,10 +65,17 @@ const phase2Baselines = {
   "src/main/sources/deposit-page-parser.ts": "384fb9d3c9607ca52bf2d750ff35fbda5ada1f1fcfd0e31635fee744fdb44f8d"
 };
 for (const [file, expected] of Object.entries(phase2Baselines)) {
-  assert.strictEqual(require('crypto').createHash('sha256').update(
-    fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')).digest('hex'), expected);
+  const actual = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  if (hasLifecycleException(file)) verifyLifecycleCandidate(ROOT, file, frozen, actual, expected);
+  else if (hasException(file)) verifyCandidate(ROOT, file, frozen, actual, expected);
+  else assert.strictEqual(require('crypto').createHash('sha256').update(
+    actual.replace(/\r\n/g, '\n')).digest('hex'), expected);
 }
-assert(!changed.some(file => !phase2Baselines[file] && (frozenBackend.includes(file) ||
+const ipc = 'src/main/ipc-handlers.ts';
+verifyLifecycleCandidate(ROOT, ipc, BASE, fs.readFileSync(path.join(ROOT, ipc), 'utf8'));
+const legacy = 'src/main/sources/legacy-browser-source-adapter.ts';
+verifyLifecycleCandidate(ROOT, legacy, BASE, fs.readFileSync(path.join(ROOT, legacy), 'utf8'));
+assert(!changed.some(file => !phase2Baselines[file] && file !== legacy && (frozenBackend.includes(file) ||
   (file.startsWith('src/main/sources/') && file !== 'src/main/sources/deposit-table-layouts.ts'))));
 assert(!changed.some(file => /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(file)));
 assert(!changed.some(file => /(^|\/)(schema|schemas|migrations)(\/|$)/i.test(file)));

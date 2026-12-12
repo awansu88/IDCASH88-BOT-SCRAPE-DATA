@@ -1,0 +1,367 @@
+{
+  "versions": {
+    "node": "18.18.2",
+    "acorn": "8.10.0",
+    "ada": "2.6.0",
+    "ares": "1.19.1",
+    "brotli": "1.0.9",
+    "cldr": "43.0",
+    "icu": "73.1",
+    "llhttp": "6.0.11",
+    "modules": "119",
+    "napi": "9",
+    "nghttp2": "1.57.0",
+    "openssl": "1.1.1",
+    "simdutf": "3.2.14",
+    "tz": "2023c",
+    "undici": "5.26.3",
+    "unicode": "15.0",
+    "uv": "1.44.2",
+    "uvwasi": "0.0.18",
+    "v8": "12.0.267.19-electron.0",
+    "zlib": "1.2.13.1-motley",
+    "electron": "28.3.3",
+    "chrome": "120.0.6099.291"
+  },
+  "availableParallelism": 5,
+  "warmups": 0,
+  "repetitions": 1,
+  "groups": {
+    "extended-per-page": {
+      "summaries": {
+        "FROZEN": {
+          "processingMs": {
+            "count": 1,
+            "median": 31038.83627000032,
+            "min": 31038.83627000032,
+            "max": 31038.83627000032,
+            "mad": 0
+          },
+          "finalFlushMs": {
+            "count": 1,
+            "median": 0.0022430000826716423,
+            "min": 0.0022430000826716423,
+            "max": 0.0022430000826716423,
+            "mad": 0
+          },
+          "processingPlusFinalFlushMs": {
+            "count": 1,
+            "median": 31038.838513000403,
+            "min": 31038.838513000403,
+            "max": 31038.838513000403,
+            "mad": 0
+          },
+          "workloadMs": {
+            "count": 1,
+            "median": 31379.55773400003,
+            "min": 31379.55773400003,
+            "max": 31379.55773400003,
+            "mad": 0
+          }
+        },
+        "OFF": {
+          "processingMs": {
+            "count": 1,
+            "median": 30858.136564000044,
+            "min": 30858.136564000044,
+            "max": 30858.136564000044,
+            "mad": 0
+          },
+          "finalFlushMs": {
+            "count": 1,
+            "median": 0.001883000135421753,
+            "min": 0.001883000135421753,
+            "max": 0.001883000135421753,
+            "mad": 0
+          },
+          "processingPlusFinalFlushMs": {
+            "count": 1,
+            "median": 30858.13844700018,
+            "min": 30858.13844700018,
+            "max": 30858.13844700018,
+            "mad": 0
+          },
+          "workloadMs": {
+            "count": 1,
+            "median": 30870.774187999777,
+            "min": 30870.774187999777,
+            "max": 30870.774187999777,
+            "mad": 0
+          }
+        },
+        "ALL": {
+          "processingMs": {
+            "count": 1,
+            "median": 30934.45394299971,
+            "min": 30934.45394299971,
+            "max": 30934.45394299971,
+            "mad": 0
+          },
+          "finalFlushMs": {
+            "count": 1,
+            "median": 1.5636410000734031,
+            "min": 1.5636410000734031,
+            "max": 1.5636410000734031,
+            "mad": 0
+          },
+          "processingPlusFinalFlushMs": {
+            "count": 1,
+            "median": 30936.017583999783,
+            "min": 30936.017583999783,
+            "max": 30936.017583999783,
+            "mad": 0
+          },
+          "workloadMs": {
+            "count": 1,
+            "median": 30942.793231999967,
+            "min": 30942.793231999967,
+            "max": 30942.793231999967,
+            "mad": 0
+          }
+        }
+      },
+      "disabled": {
+        "medianDeltaMs": -180.6997060002759,
+        "percent": -0.582172941112892,
+        "matchedDeltaMs": {
+          "count": 1,
+          "median": -180.6997060002759,
+          "min": -180.6997060002759,
+          "max": -180.6997060002759,
+          "mad": 0
+        },
+        "matchedPercent": {
+          "count": 1,
+          "median": -0.5821729411128906,
+          "min": -0.5821729411128906,
+          "max": -0.5821729411128906,
+          "mad": 0
+        }
+      },
+      "enabled": {
+        "medianDeltaMs": 76.31737899966538,
+        "percent": 0.24731687489094642,
+        "matchedDeltaMs": {
+          "count": 1,
+          "median": 76.31737899966538,
+          "min": 76.31737899966538,
+          "max": 76.31737899966538,
+          "mad": 0
+        },
+        "matchedPercent": {
+          "count": 1,
+          "median": 0.247316874890946,
+          "min": 0.247316874890946,
+          "max": 0.247316874890946,
+          "mad": 0
+        }
+      },
+      "combined": {
+        "medianDeltaMs": -104.38232700061053,
+        "percent": -0.33629587814636663,
+        "matchedDeltaMs": {
+          "count": 1,
+          "median": -104.38232700061053,
+          "min": -104.38232700061053,
+          "max": -104.38232700061053,
+          "mad": 0
+        },
+        "matchedPercent": {
+          "count": 1,
+          "median": -0.3362958781463643,
+          "min": -0.3362958781463643,
+          "max": -0.3362958781463643,
+          "mad": 0
+        }
+      },
+      "activationVsOff": {
+        "ALL": {
+          "medianDeltaMs": 76.31737899966538,
+          "percent": 0.24731687489094642,
+          "matchedDeltaMs": {
+            "count": 1,
+            "median": 76.31737899966538,
+            "min": 76.31737899966538,
+            "max": 76.31737899966538,
+            "mad": 0
+          },
+          "matchedPercent": {
+            "count": 1,
+            "median": 0.247316874890946,
+            "min": 0.247316874890946,
+            "max": 0.247316874890946,
+            "mad": 0
+          }
+        }
+      }
+    },
+    "extended-batched": {
+      "summaries": {
+        "FROZEN": {
+          "processingMs": {
+            "count": 1,
+            "median": 8859.83227400016,
+            "min": 8859.83227400016,
+            "max": 8859.83227400016,
+            "mad": 0
+          },
+          "finalFlushMs": {
+            "count": 1,
+            "median": 0.007201000116765499,
+            "min": 0.007201000116765499,
+            "max": 0.007201000116765499,
+            "mad": 0
+          },
+          "processingPlusFinalFlushMs": {
+            "count": 1,
+            "median": 8859.839475000277,
+            "min": 8859.839475000277,
+            "max": 8859.839475000277,
+            "mad": 0
+          },
+          "workloadMs": {
+            "count": 1,
+            "median": 8868.124148999806,
+            "min": 8868.124148999806,
+            "max": 8868.124148999806,
+            "mad": 0
+          }
+        },
+        "OFF": {
+          "processingMs": {
+            "count": 1,
+            "median": 8815.748219000176,
+            "min": 8815.748219000176,
+            "max": 8815.748219000176,
+            "mad": 0
+          },
+          "finalFlushMs": {
+            "count": 1,
+            "median": 0.0008510001935064793,
+            "min": 0.0008510001935064793,
+            "max": 0.0008510001935064793,
+            "mad": 0
+          },
+          "processingPlusFinalFlushMs": {
+            "count": 1,
+            "median": 8815.74907000037,
+            "min": 8815.74907000037,
+            "max": 8815.74907000037,
+            "mad": 0
+          },
+          "workloadMs": {
+            "count": 1,
+            "median": 8822.612256000284,
+            "min": 8822.612256000284,
+            "max": 8822.612256000284,
+            "mad": 0
+          }
+        },
+        "ALL": {
+          "processingMs": {
+            "count": 1,
+            "median": 8819.768203999847,
+            "min": 8819.768203999847,
+            "max": 8819.768203999847,
+            "mad": 0
+          },
+          "finalFlushMs": {
+            "count": 1,
+            "median": 3.5992850000038743,
+            "min": 3.5992850000038743,
+            "max": 3.5992850000038743,
+            "mad": 0
+          },
+          "processingPlusFinalFlushMs": {
+            "count": 1,
+            "median": 8823.367488999851,
+            "min": 8823.367488999851,
+            "max": 8823.367488999851,
+            "mad": 0
+          },
+          "workloadMs": {
+            "count": 1,
+            "median": 8829.917973999865,
+            "min": 8829.917973999865,
+            "max": 8829.917973999865,
+            "mad": 0
+          }
+        }
+      },
+      "disabled": {
+        "medianDeltaMs": -44.0840549999848,
+        "percent": -0.49757211690511066,
+        "matchedDeltaMs": {
+          "count": 1,
+          "median": -44.0840549999848,
+          "min": -44.0840549999848,
+          "max": -44.0840549999848,
+          "mad": 0
+        },
+        "matchedPercent": {
+          "count": 1,
+          "median": -0.4975721169051095,
+          "min": -0.4975721169051095,
+          "max": -0.4975721169051095,
+          "mad": 0
+        }
+      },
+      "enabled": {
+        "medianDeltaMs": 4.019984999671578,
+        "percent": 0.04560004323861575,
+        "matchedDeltaMs": {
+          "count": 1,
+          "median": 4.019984999671578,
+          "min": 4.019984999671578,
+          "max": 4.019984999671578,
+          "mad": 0
+        },
+        "matchedPercent": {
+          "count": 1,
+          "median": 0.045600043238613885,
+          "min": 0.045600043238613885,
+          "max": 0.045600043238613885,
+          "mad": 0
+        }
+      },
+      "combined": {
+        "medianDeltaMs": -40.06407000031322,
+        "percent": -0.45219896676694693,
+        "matchedDeltaMs": {
+          "count": 1,
+          "median": -40.06407000031322,
+          "min": -40.06407000031322,
+          "max": -40.06407000031322,
+          "mad": 0
+        },
+        "matchedPercent": {
+          "count": 1,
+          "median": -0.45219896676694793,
+          "min": -0.45219896676694793,
+          "max": -0.45219896676694793,
+          "mad": 0
+        }
+      },
+      "activationVsOff": {
+        "ALL": {
+          "medianDeltaMs": 4.019984999671578,
+          "percent": 0.04560004323861575,
+          "matchedDeltaMs": {
+            "count": 1,
+            "median": 4.019984999671578,
+            "min": 4.019984999671578,
+            "max": 4.019984999671578,
+            "mad": 0
+          },
+          "matchedPercent": {
+            "count": 1,
+            "median": 0.045600043238613885,
+            "min": 0.045600043238613885,
+            "max": 0.045600043238613885,
+            "mad": 0
+          }
+        }
+      }
+    }
+  }
+}

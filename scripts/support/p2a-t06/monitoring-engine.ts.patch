@@ -1,0 +1,80 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index 0aa3c5e..6893cfc 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -1,3 +1,4 @@
++import { resolveMarker } from './resume-marker';
+ import { ConfigurationIntegrityError } from './configuration-generation';
+ import type { ExportDestination } from './export-destination';
+ import { MonitoringLifecycle, WriteAdmissionClosed } from './monitoring-lifecycle';
+@@ -58,11 +59,8 @@ export class MonitoringEngine {
+   private pauseReason: string | null = null;
+   private performanceRun?: string;
+   /**
+-   * Resume Marker — short KEY_ID (8-char upper-case fingerprint) of the
+-   * newest transaction confirmed as exported to Google Sheets. Persisted
+-   * in SQLite via `app_state('resume_marker')`; validated against Sheets
+-   * at startMonitoring (Sheets wins on disagreement). Advanced ONLY after
+-   * a successful Sheets append + Mark-Exported step.
++   * Strict startup compares the destination cache with Sheets after durable
++   * settlement. A conflict blocks startup without replacing either marker.
+    */
+   private destination?: ExportDestination;
+   private resumeMarker: string | null = null;
+@@ -316,10 +314,6 @@ export class MonitoringEngine {
+     const connected = googleConfig ? await this.googleSheetsService.connect(googleConfig, signal, committed?.credentialDigest,
+       this.enforceDestination ? destination => this.sqliteService.assertPendingDestination(destination) : undefined) : undefined;
+     
+-    // Resolve the Resume Marker against Google Sheets (production source
+-    // of truth). Runs AFTER connect() so the Sheets client is ready. Safe
+-    // to skip when Sheets is unreachable — the SQLite marker (if any)
+-    // remains authoritative until the next successful export syncs it.
+     if (signal.aborted) throw new Error('Monitoring startup was stopped');
+     if (this.enforceDestination) {
+       if (!googleConfig) throw new Error('A verified export destination is required');
+@@ -327,7 +321,7 @@ export class MonitoringEngine {
+       if (signal.aborted) throw new Error('Monitoring startup was stopped');
+       this.sqliteService.assertPendingDestination(verified);
+       this.destination = verified;
+-      this.resumeMarker = await this.sqliteService.getResumeMarker(verified);
++      this.resumeMarker = null;
+     }
+     if (signal.aborted) throw new Error('Monitoring startup was stopped');
+     // Finish durable startup work before synchronizing a marker from Sheets.
+@@ -341,7 +335,7 @@ export class MonitoringEngine {
+         throw new Error('Durable startup recovery did not settle');
+       }
+     }
+-    await this.resolveResumeMarker();
++    await this.resolveResumeMarker(signal);
+     if (signal.aborted) throw new Error('Monitoring startup was stopped');
+ 
+     if (!this.destination) {
+@@ -355,6 +349,7 @@ export class MonitoringEngine {
+   /**
+    * Reconcile the SQLite Resume Marker with Google Sheets column D.
+    *
++   * Compatibility mode only:
+    *   • Sheets NOT connected  → keep SQLite marker as-is (offline start).
+    *   • Sheets EMPTY          → clear the SQLite marker so we scan every
+    *                             transaction (nothing to resume from).
+@@ -362,7 +357,18 @@ export class MonitoringEngine {
+    *                             use the Sheets value going forward.
+    *   • Sheets === SQLite     → happy path. Continue with the SQLite value.
+    */
+-  private async resolveResumeMarker(): Promise<void> {
++  private async resolveResumeMarker(signal?: AbortSignal): Promise<void> {
++    if (this.enforceDestination) {
++      const destination = this.destination;
++      if (!destination) throw new Error('Resume destination unavailable');
++      this.resumeMarker = await resolveMarker(this.sqliteService.getDb(), destination,
++        async () => {
++          const remote = await this.googleSheetsService.readResumeMarker(destination);
++          if (signal?.aborted) throw new Error('Monitoring startup was stopped');
++          return remote;
++        });
++      return;
++    }
+     const logger = getLogger();
+     if (!this.googleSheetsService.isConnected()) {
+       logger.info(

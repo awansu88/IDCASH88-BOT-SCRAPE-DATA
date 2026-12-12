@@ -1,3 +1,5 @@
+import { ConfigurationCommitUnknown, digestConfigurationBytes } from './services/configuration-generation';
+import { validateImportedSettings } from './services/config-manager';
 import { ipcMain, dialog } from 'electron';
 import { MonitoringEngine } from './services/monitoring-engine';
 import { PlaywrightService } from './services/playwright-service';
@@ -36,6 +38,15 @@ export function registerIPCHandlers(services: Services) {
     services.windowManager.sendToRenderer('monitoring:stats-updated', stats);
   });
   
+  const exclusive = <Args extends unknown[], Result>(handler: (...args: Args) => Promise<Result>) =>
+    async (...args: Args) => {
+      if (services.maintenanceService?.restartRequired) {
+        return { success: false, error: 'Restart required after database restore' };
+      }
+      try { return await services.monitoringEngine.runExclusive(() => handler(...args)); }
+      catch (error: any) { return { success: false, error: error.message }; }
+    };
+
   // Monitoring
   ipcMain.handle('monitoring:start', async (_, panelUrl: string) => {
     try {
@@ -74,23 +85,23 @@ export function registerIPCHandlers(services: Services) {
   });
   
   // Browser
-  ipcMain.handle('browser:launch', async (_, panelUrl?: string) => {
+  ipcMain.handle('browser:launch', exclusive(async (_, panelUrl?: string) => {
     try {
       await services.playwrightService.launch(panelUrl);
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
-  ipcMain.handle('browser:close', async () => {
+  ipcMain.handle('browser:close', exclusive(async () => {
     try {
       await services.playwrightService.close();
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
   ipcMain.handle('browser:check-login', async () => {
     try {
@@ -120,12 +131,18 @@ export function registerIPCHandlers(services: Services) {
     }
   });
   
-  ipcMain.handle('google:save-config', async (_, sourceCredPath: string, spreadsheetId: string) => {
+  ipcMain.handle('google:save-config', exclusive(async (_, sourceCredPath: string, spreadsheetId: string) => {
+    let failure = 'Export destination could not be verified.';
     try {
-      const credPath = await services.googleSheetsService.saveCredentialFile(sourceCredPath);
+      const current = services.configManager.loadConfiguration();
+      const credential = fs2.readFileSync(sourceCredPath) as Buffer;
+      const destination = await services.googleSheetsService.verifyConfigurationDestination(credential, spreadsheetId);
+      failure = 'Export destination is blocked by pending work.';
+      services.sqliteService.assertConfigurationDestination(destination);
+      failure = 'Google Sheets configuration could not be saved.';
       
       const config = {
-        credentialJsonPath: credPath,
+        credentialJsonPath: sourceCredPath,
         spreadsheetId,
         worksheetName: 'MASTER' as const,
         serviceAccountEmail: '',
@@ -137,35 +154,43 @@ export function registerIPCHandlers(services: Services) {
         lastError: null
       };
       
-      await services.configManager.saveGoogleSheetsConfig(config);
+      services.configManager.commitConfiguration({ googleSheets: config }, current.revision, credential);
       return { success: true };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error) {
+      if (error instanceof ConfigurationCommitUnknown) failure = error.message;
+      logger.warn(failure);
+      return { success: false, error: failure };
     }
-  });
+  }));
   
-  ipcMain.handle('google:test-connection', async (_, credPath: string, spreadsheetId: string) => {
+  ipcMain.handle('google:test-connection', exclusive(async (_, credPath: string, spreadsheetId: string) => {
     try {
-      const result = await services.googleSheetsService.testConnection(credPath, spreadsheetId);
+      const current = services.configManager.loadConfiguration();
+      const credential = fs2.readFileSync(credPath) as Buffer;
+      const result = await services.googleSheetsService.testConnection(credential, spreadsheetId,
+        destination => services.sqliteService.assertConfigurationDestination(destination));
       
       if (result.success) {
-        const config = await services.configManager.loadGoogleSheetsConfig();
-        if (config) {
+        const config = current.googleSheets;
+        if (config?.spreadsheetId === spreadsheetId
+          && digestConfigurationBytes(credential) === digestConfigurationBytes(fs2.readFileSync(config.credentialJsonPath))) {
           config.isConnected = true;
           config.headersValidated = true;
           config.spreadsheetTitle = result.spreadsheetTitle || null;
           config.serviceAccountEmail = result.serviceAccountEmail || '';
           config.lastConnectionTest = new Date();
           config.lastError = null;
-          await services.configManager.saveGoogleSheetsConfig(config);
+          services.configManager.commitConfiguration({ googleSheets: config }, current.revision, credential);
         }
       }
       
       return { success: true, data: result };
-    } catch (error: any) {
-      return { success: false, error: error.message };
+    } catch (error) {
+      const failure = error instanceof ConfigurationCommitUnknown ? error.message : 'Google Sheets connection settings could not be updated.';
+      logger.warn(failure);
+      return { success: false, error: failure };
     }
-  });
+  }));
   
   ipcMain.handle('google:load-config', async () => {
     try {
@@ -179,38 +204,38 @@ export function registerIPCHandlers(services: Services) {
   // Filters
   ipcMain.handle('filters:get-all', async () => {
     try {
-      return { success: true, data: services.filterManager.getAllProfiles() };
+      return { success: true, data: await services.configManager.loadFilterProfiles() };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
   });
   
-  ipcMain.handle('filters:create', async (_, profile) => {
+  ipcMain.handle('filters:create', exclusive(async (_, profile) => {
     try {
       const created = await services.filterManager.createProfile(profile);
       return { success: true, data: created };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
-  ipcMain.handle('filters:update', async (_, id: string, updates) => {
+  ipcMain.handle('filters:update', exclusive(async (_, id: string, updates) => {
     try {
       await services.filterManager.updateProfile(id, updates);
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
-  ipcMain.handle('filters:delete', async (_, id: string) => {
+  ipcMain.handle('filters:delete', exclusive(async (_, id: string) => {
     try {
       await services.filterManager.deleteProfile(id);
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
   // Config
   ipcMain.handle('config:get-app', async () => {
@@ -221,7 +246,7 @@ export function registerIPCHandlers(services: Services) {
     }
   });
   
-  ipcMain.handle('config:save-app', async (_, config) => {
+  ipcMain.handle('config:save-app', exclusive(async (_, config) => {
     try {
       await services.configManager.saveAppConfig(config);
       // Propagate the diagnostic-logging toggle to the running logger so the
@@ -235,7 +260,7 @@ export function registerIPCHandlers(services: Services) {
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
   // Logs
   ipcMain.handle('logs:get-recent', async (_, limit?: number) => {
@@ -260,21 +285,27 @@ export function registerIPCHandlers(services: Services) {
     catch (error: any) { return { success: false, error: error.message }; }
   };
 
+  const durableMaintenance = <T>(message: string, fn: (arg: T) => Promise<unknown>) =>
+    wrap1<T>(async arg => {
+      try { return await fn(arg); }
+      catch { throw new Error(message); }
+    });
+
   // --- Maintenance ------------------------------------------
   ipcMain.handle('maintenance:db-health',        wrap(() => maint.getDbHealth()));
-  ipcMain.handle('maintenance:vacuum',           wrap(() => maint.vacuum()));
-  ipcMain.handle('maintenance:analyze',          wrap(() => maint.analyze()));
-  ipcMain.handle('maintenance:reindex',          wrap(() => maint.reindex()));
+  ipcMain.handle('maintenance:vacuum',           exclusive(wrap(() => maint.vacuum())));
+  ipcMain.handle('maintenance:analyze',          exclusive(wrap(() => maint.analyze())));
+  ipcMain.handle('maintenance:reindex',          exclusive(wrap(() => maint.reindex())));
   ipcMain.handle('maintenance:cleanup-preview',  wrap1<number>(async (days) => maint.cleanupPreview(days)));
-  ipcMain.handle('maintenance:cleanup-execute',  wrap1<number>(async (days) => maint.cleanupExecute(days)));
+  ipcMain.handle('maintenance:cleanup-execute',  exclusive(durableMaintenance<number>('Database cleanup could not be completed safely.', days => maint.cleanupExecute(days))));
   ipcMain.handle('maintenance:resume-get',       wrap(() => maint.getResumeMarker()));
-  ipcMain.handle('maintenance:resume-set',       wrap1<string>(async (v) => maint.setResumeMarker(v)));
-  ipcMain.handle('maintenance:resume-reset',     wrap(() => maint.resetResumeMarker()));
+  ipcMain.handle('maintenance:resume-set',       exclusive(wrap1<string>(async (v) => maint.setResumeMarker(v))));
+  ipcMain.handle('maintenance:resume-reset',     exclusive(wrap(() => maint.resetResumeMarker())));
   ipcMain.handle('maintenance:backup-list',      wrap(async () => maint.listBackups()));
-  ipcMain.handle('maintenance:backup-create',    wrap1<'db-only' | 'full'>(async (mode) => maint.createBackup(mode)));
-  ipcMain.handle('maintenance:backup-restore',   wrap1<string>(async (p) => maint.restoreBackup(p)));
+  ipcMain.handle('maintenance:backup-create',    exclusive(durableMaintenance<'db-only' | 'full'>('Backup could not be completed safely.', mode => maint.createBackup(mode))));
+  ipcMain.handle('maintenance:backup-restore',   exclusive(durableMaintenance<string>('Backup restore could not be completed safely.', backup => maint.restoreBackup(backup))));
   ipcMain.handle('maintenance:logs-open',        wrap(() => maint.openLogsFolder()));
-  ipcMain.handle('maintenance:logs-clear',       wrap(() => maint.clearLogs()));
+  ipcMain.handle('maintenance:logs-clear',       exclusive(wrap(() => maint.clearLogs())));
   ipcMain.handle('maintenance:logs-export',      wrap(async () => {
     const res = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (res.canceled || !res.filePaths[0]) throw new Error('Export canceled');
@@ -296,9 +327,12 @@ export function registerIPCHandlers(services: Services) {
   ipcMain.handle('reset:window-layout',   wrap(() => reset.resetWindowLayout()));
   ipcMain.handle('reset:ui-preferences',  wrap(() => reset.resetUiPreferences()));
   ipcMain.handle('reset:cached-metadata', wrap(() => reset.resetCachedMetadata()));
-  ipcMain.handle('reset:panel-session',   wrap(() => reset.resetPanelSession()));
-  ipcMain.handle('reset:local-config',    wrap(() => reset.resetLocalConfig()));
-  ipcMain.handle('reset:full',            wrap1<{ keepFilterProfiles: boolean; keepGoogleConfig: boolean }>(async (opts) => reset.resetFull(opts)));
+  ipcMain.handle('reset:panel-session',   exclusive(wrap(() => reset.resetPanelSession())));
+  ipcMain.handle('reset:local-config',    exclusive(wrap(() => reset.resetLocalConfig())));
+  ipcMain.handle('reset:full',            exclusive(wrap1<{ keepFilterProfiles: boolean; keepGoogleConfig: boolean }>(async (opts) => {
+    if (!opts.keepGoogleConfig) services.sqliteService.assertBackupRestoreSafe();
+    return reset.resetFull(opts);
+  })));
 
   // --- Filter Options (Bank / Payment dropdowns) ------------
   const cachePath = services.appDirManager.getFilterOptionsCachePath();
@@ -336,12 +370,12 @@ export function registerIPCHandlers(services: Services) {
       return { payment: [], bank: [], agent: [], lastRefreshed: null };
     }
   }));
-  ipcMain.handle('filter-options:refresh', wrap(async () => {
+  ipcMain.handle('filter-options:refresh', exclusive(wrap(async () => {
     const opts = await services.playwrightService.readFilterOptions();
     const payload = { ...opts, lastRefreshed: new Date().toISOString() };
     fs2.writeFileSync(cachePath, JSON.stringify(payload, null, 2), 'utf8');
     return payload;
-  }));
+  })));
 
   // --- Configuration Management ----------------------------
   ipcMain.handle('config:export', wrap(async () => {
@@ -350,27 +384,51 @@ export function registerIPCHandlers(services: Services) {
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
     if (res.canceled || !res.filePath) throw new Error('Export canceled');
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      appConfig: await services.configManager.loadAppConfig(),
-      filterProfiles: await services.configManager.loadFilterProfiles(),
-      googleSheets: await services.configManager.loadGoogleSheetsConfig(),
-    };
+    const { appConfig, filterProfiles, googleSheets } = services.configManager.loadConfiguration();
+    const payload = { exportedAt: new Date().toISOString(), appConfig, filterProfiles, googleSheets };
     fs2.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
     return { path: res.filePath };
   }));
-  ipcMain.handle('config:import', wrap(async () => {
+  ipcMain.handle('config:import', exclusive(wrap(async () => {
     const res = await dialog.showOpenDialog({
       filters: [{ name: 'JSON', extensions: ['json'] }],
       properties: ['openFile']
     });
     if (res.canceled || !res.filePaths[0]) throw new Error('Import canceled');
-    const payload = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
-    if (payload.appConfig)     await services.configManager.saveAppConfig(payload.appConfig);
-    if (payload.filterProfiles) await services.configManager.saveFilterProfiles(payload.filterProfiles);
-    if (payload.googleSheets)  await services.configManager.saveGoogleSheetsConfig(payload.googleSheets);
+    let failure = 'Configuration import could not be read.';
+    try {
+      const payload: unknown = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
+      // Existing exports represent an unconfigured Sheets component as null.
+      if (payload && typeof payload === 'object' && 'googleSheets' in payload && payload.googleSheets === null) {
+        delete payload.googleSheets;
+      }
+      validateImportedSettings(payload);
+      const current = services.configManager.loadConfiguration();
+      const { appConfig, filterProfiles, googleSheets } = payload;
+      let credential: Buffer | undefined;
+      if (googleSheets) {
+        failure = 'Imported export destination could not be verified.';
+        const { credentialJsonPath, spreadsheetId } = googleSheets;
+        credential = fs2.readFileSync(credentialJsonPath) as Buffer;
+        const destination = await services.googleSheetsService.verifyConfigurationDestination(credential, spreadsheetId);
+        failure = 'Imported export destination is blocked by pending work.';
+        services.sqliteService.assertConfigurationDestination(destination);
+      }
+      failure = 'Configuration import persistence failed.';
+      services.configManager.commitConfiguration({
+        ...(appConfig && { appConfig: services.configManager.prepareAppConfig(appConfig) }), ...(filterProfiles && { filterProfiles }),
+        ...(googleSheets && { googleSheets: { ...googleSheets, worksheetName: 'MASTER', isConnected: false,
+          headersValidated: false, headersInitialized: false, serviceAccountEmail: '',
+          spreadsheetTitle: null, lastConnectionTest: null, lastError: null } }),
+      }, current.revision, credential);
+      if (filterProfiles) services.filterManager.useCommittedProfiles(filterProfiles);
+    } catch (error) {
+      if (error instanceof ConfigurationCommitUnknown) failure = error.message;
+      logger.warn(failure);
+      throw new Error(failure);
+    }
     return { imported: true };
-  }));
+  })));
 
   logger.info('IPC handlers registered');
 
@@ -378,8 +436,10 @@ export function registerIPCHandlers(services: Services) {
   ipcMain.handle('app:restart', async () => {
     try {
       const { app: electronApp } = require('electron');
-      electronApp.relaunch();
-      electronApp.exit(0);
+      await services.monitoringEngine.restartMonitoring(() => {
+        electronApp.relaunch();
+        electronApp.quit();
+      });
       return { success: true };
     } catch (error: any) { return { success: false, error: error.message }; }
   });

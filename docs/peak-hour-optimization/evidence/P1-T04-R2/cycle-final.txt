@@ -1,0 +1,43 @@
+PASS cycle integrity: barrier, worker cap, assignment, timing, accounting and unregistered-file mutations rejected
+PASS cycle activation: fast (eight combinations)
+PASS cycle activation: auto-two-worker-reuse (eight combinations)
+PASS cycle activation: legacy-single (eight combinations)
+PASS cycle activation: empty (eight combinations)
+PASS cycle activation: unavailable (eight combinations)
+PASS cycle activation: session-pause (eight combinations)
+PASS cycle activation: retry-backoff (eight combinations)
+PASS cycle activation: cooperative-stop (eight combinations)
+PASS cycle system: CPU normalization, memory, event-loop units, percentiles, overlap, insufficient samples and cleanup
+PASS cycle restart: fresh run IDs, matching stream attribution, startup outside a cycle
+PASS cycle sink: saturation, serializer, rotation, partial in-flight write, idempotent discard and business/system fault isolation
+PASS histogram fault: construction
+PASS histogram fault: reset
+PASS histogram fault: enable-before
+PASS histogram fault: enable-after
+PASS histogram fault: read
+PASS histogram fault: percentile
+PASS histogram fault: disable-once
+PASS histogram fault: disable-always
+PASS histogram overlap, close, repeated close, late completion and OFF activation
+PASS observation accounting isolates export and nested cycle ID faults
+PASS combined pressure: 768 queued records, independent discard and quiescent conservation
+PASS original business failure survives concurrent histogram cleanup failure
+PASS R2 identity: run
+PASS R2 identity: cycle
+PASS R2 identity: page-profile
+PASS R2 identity: page
+PASS R2 identity: export
+PASS R2 identity: worker
+PASS R2 identity: cycle-record
+PASS R2 identity: fallback-profile
+PASS R2 identity: fallback-page
+PASS R2 identity: poll observation
+PASS R2 BATCHED association prefix and exactly-once drop after flush scheduling failure
+PASS R2 BATCHED completion, saturation, serialization, rotation, partial append and interrupted business parity
+PASS R2 pressure: 768 queued and 768 in-flight, independent discard, partial append and late completion
+PASS integrated parity and attribution fast-per-page (eight states)
+PASS integrated parity and attribution auto-batched (eight states)
+PASS integrated parity and attribution legacy-batched (eight states)
+PASS integrated parity and attribution interrupted (eight states)
+
+Exit code 0

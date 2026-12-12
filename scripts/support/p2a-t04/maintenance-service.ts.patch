@@ -1,0 +1,54 @@
+diff --git a/src/main/services/maintenance-service.ts b/src/main/services/maintenance-service.ts
+index bbe75ad..401b5be 100644
+--- a/src/main/services/maintenance-service.ts
++++ b/src/main/services/maintenance-service.ts
+@@ -1,3 +1,4 @@
++import { generationFilename } from './configuration-generation';
+ import { app, dialog, shell } from 'electron';
+ import path from 'path';
+ import fs from 'fs';
+@@ -227,6 +228,7 @@ export class MaintenanceService {
+     if (this.monitoringEngine.getState() !== 'IDLE' && this.monitoringEngine.getState() !== 'SLEEPING') {
+       throw new Error('Cannot back up while monitoring is actively scanning.');
+     }
++    if (mode === 'full') this.configManager.assertLegacyConfigurationRestoreSafe();
+     const dst = path.join(this.appDirManager.getBackupsDir(), `Backup_${this.ts()}${mode === 'full' ? '_full' : '_db'}`);
+     fs.mkdirSync(dst, { recursive: true });
+ 
+@@ -262,6 +264,14 @@ export class MaintenanceService {
+     const manifestPath = path.join(backupPath, 'manifest.json');
+     if (!fs.existsSync(manifestPath)) throw new Error('Selected folder is not a valid backup (missing manifest.json).');
+     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
++    if (manifest.mode === 'full') {
++      this.configManager.assertLegacyConfigurationRestoreSafe();
++      const incoming = path.join(backupPath, 'config');
++      if (fs.existsSync(incoming) && fs.readdirSync(incoming).some(name =>
++        name.startsWith(generationFilename) || name.startsWith('configuration-credential-') || name.startsWith('.configuration-stage-'))) {
++        throw new Error('Configuration generations require a compatible restore procedure');
++      }
++    }
+     // Restore DB
+     const srcDb = path.join(backupPath, 'monitoring.db');
+     if (fs.existsSync(srcDb)) {
+@@ -355,10 +365,11 @@ export class MaintenanceService {
+         }
+       } catch { /* best-effort */ }
+     }
++    const committed = this.configManager.loadConfiguration();
+     let googleTitle: string | null = null;
+     let googleSheet: string | null = null;
+     try {
+-      const gc = await this.configManager.loadGoogleSheetsConfig();
++      const gc = committed.googleSheets;
+       googleTitle = gc?.spreadsheetTitle || null;
+       googleSheet = gc?.worksheetName || null;
+     } catch {}
+@@ -390,7 +401,7 @@ export class MaintenanceService {
+       monitoring: {
+         running: this.monitoringEngine.isMonitoring(),
+         state: this.monitoringEngine.getState(),
+-        enabledProfiles: (await this.configManager.loadFilterProfiles()).filter(p => p.enabled).length
++        enabledProfiles: committed.filterProfiles.filter(p => p.enabled).length
+       },
+       paths: {
+         base: this.appDirManager.getBaseDir(),
