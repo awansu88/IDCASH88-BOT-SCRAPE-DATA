@@ -1,0 +1,12 @@
+diff --git a/src/main/services/monitoring-engine.ts b/src/main/services/monitoring-engine.ts
+index 1a8a728..0aa3c5e 100644
+--- a/src/main/services/monitoring-engine.ts
++++ b/src/main/services/monitoring-engine.ts
+@@ -258,6 +258,7 @@ export class MonitoringEngine {
+   }
+   
+   async startMonitoring(panelUrl: string): Promise<void> {
++    if (this.enforceDestination && !this.sqliteService.isReady()) throw new Error('Restart required after database restore');
+     const run = this.lifecycle.reserve();
+     let startupComplete!: () => void;
+     let startupFailed!: (error: unknown) => void;

@@ -258,6 +258,7 @@ export class MonitoringEngine {
   }
   
   async startMonitoring(panelUrl: string): Promise<void> {
+    if (this.enforceDestination && !this.sqliteService.isReady()) throw new Error('Restart required after database restore');
     const run = this.lifecycle.reserve();
     let startupComplete!: () => void;
     let startupFailed!: (error: unknown) => void;

@@ -1,3 +1,4 @@
+import { restoreJournal } from './services/restore-journal';
 import { createCyclePerformance, type CyclePerformance } from './diagnostics/cycle-performance';
 import { createExportPerformance, type ExportPerformance } from './diagnostics/export-performance';
 import { app, BrowserWindow, Menu } from 'electron';
@@ -80,6 +81,7 @@ let cyclePerformance: CyclePerformance | undefined;
 
 async function initializeApp() {
   const appDirManager = new AppDirectoryManager();
+  restoreJournal(appDirManager).recover();
   const logger = initializeLogger(appDirManager.getLogsDir());
 
   // PATCH 12 — Desktop UI Polish (Patch 6). Remove the default Electron

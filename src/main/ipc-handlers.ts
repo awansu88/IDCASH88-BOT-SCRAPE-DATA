@@ -40,6 +40,9 @@ export function registerIPCHandlers(services: Services) {
   
   const exclusive = <Args extends unknown[], Result>(handler: (...args: Args) => Promise<Result>) =>
     async (...args: Args) => {
+      if (services.maintenanceService?.restartRequired) {
+        return { success: false, error: 'Restart required after database restore' };
+      }
       try { return await services.monitoringEngine.runExclusive(() => handler(...args)); }
       catch (error: any) { return { success: false, error: error.message }; }
     };
@@ -207,32 +210,32 @@ export function registerIPCHandlers(services: Services) {
     }
   });
   
-  ipcMain.handle('filters:create', async (_, profile) => {
+  ipcMain.handle('filters:create', exclusive(async (_, profile) => {
     try {
       const created = await services.filterManager.createProfile(profile);
       return { success: true, data: created };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
-  ipcMain.handle('filters:update', async (_, id: string, updates) => {
+  ipcMain.handle('filters:update', exclusive(async (_, id: string, updates) => {
     try {
       await services.filterManager.updateProfile(id, updates);
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
-  ipcMain.handle('filters:delete', async (_, id: string) => {
+  ipcMain.handle('filters:delete', exclusive(async (_, id: string) => {
     try {
       await services.filterManager.deleteProfile(id);
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
   // Config
   ipcMain.handle('config:get-app', async () => {
@@ -243,7 +246,7 @@ export function registerIPCHandlers(services: Services) {
     }
   });
   
-  ipcMain.handle('config:save-app', async (_, config) => {
+  ipcMain.handle('config:save-app', exclusive(async (_, config) => {
     try {
       await services.configManager.saveAppConfig(config);
       // Propagate the diagnostic-logging toggle to the running logger so the
@@ -257,7 +260,7 @@ export function registerIPCHandlers(services: Services) {
     } catch (error: any) {
       return { success: false, error: error.message };
     }
-  });
+  }));
   
   // Logs
   ipcMain.handle('logs:get-recent', async (_, limit?: number) => {
@@ -299,10 +302,10 @@ export function registerIPCHandlers(services: Services) {
   ipcMain.handle('maintenance:resume-set',       exclusive(wrap1<string>(async (v) => maint.setResumeMarker(v))));
   ipcMain.handle('maintenance:resume-reset',     exclusive(wrap(() => maint.resetResumeMarker())));
   ipcMain.handle('maintenance:backup-list',      wrap(async () => maint.listBackups()));
-  ipcMain.handle('maintenance:backup-create',    wrap1<'db-only' | 'full'>(async (mode) => maint.createBackup(mode)));
+  ipcMain.handle('maintenance:backup-create',    exclusive(durableMaintenance<'db-only' | 'full'>('Backup could not be completed safely.', mode => maint.createBackup(mode))));
   ipcMain.handle('maintenance:backup-restore',   exclusive(durableMaintenance<string>('Backup restore could not be completed safely.', backup => maint.restoreBackup(backup))));
   ipcMain.handle('maintenance:logs-open',        wrap(() => maint.openLogsFolder()));
-  ipcMain.handle('maintenance:logs-clear',       wrap(() => maint.clearLogs()));
+  ipcMain.handle('maintenance:logs-clear',       exclusive(wrap(() => maint.clearLogs())));
   ipcMain.handle('maintenance:logs-export',      wrap(async () => {
     const res = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (res.canceled || !res.filePaths[0]) throw new Error('Export canceled');

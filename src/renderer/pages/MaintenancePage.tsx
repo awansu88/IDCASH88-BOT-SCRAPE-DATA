@@ -173,7 +173,7 @@ const MaintenancePage: React.FC = () => {
                   data-testid="cleanup-execute"
                   onClick={() => askConfirm({
                     title: `Delete ${cleanupPreview.transactionsToDelete.toLocaleString()} transactions?`,
-                    description: `Rows older than ${cleanupPreview.cutoffDate} will be removed. VACUUM will run automatically after cleanup.`,
+                    description: `Only exported rows older than ${cleanupPreview.cutoffDate} without protected snapshots will be removed. Run VACUUM separately to reclaim space.`,
                     tone: 'danger',
                     confirmLabel: 'Delete',
                     action: () => window.electron.maintCleanupExecute(cleanupPreview.days),
@@ -255,7 +255,7 @@ const MaintenancePage: React.FC = () => {
                     <button
                       onClick={() => askConfirm({
                         title: 'Restore this backup?',
-                        description: 'The database file will be replaced. Monitoring must be stopped. Application should be restarted after restore.',
+                        description: 'Stop monitoring first. Restore replaces the database and, for full backups, the configuration and credential. Restart is required afterward.',
                         tone: 'danger',
                         confirmLabel: 'Restore',
                         action: () => window.electron.maintBackupRestore(b.path),

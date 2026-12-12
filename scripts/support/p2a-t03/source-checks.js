@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { frozen, reviewed } = require('../p1-t01-r2/integrity');
-const { checkpoint, correctionBase, verifyLifecycleCandidate } = require('../p2a-t04/integrity');
+const { checkpoint, correctionBase, verifyLifecycleCandidate } = require('../p2a-t05/integrity');
 const r1 = require('./integrity');
 
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -41,7 +41,7 @@ module.exports = function sourceChecks(root) {
     const verify = historicalMarker ? r1.verifyLifecycleCandidate : verifyLifecycleCandidate;
     assert(source.includes(text));
     verify(root, file, reference, source, originalHash);
-    assert.throws(() => verify(root, file, reference, source.replace(text, change), originalHash), /exact P2A-T0[34]/);
+    assert.throws(() => verify(root, file, reference, source.replace(text, change), originalHash), /exact P2A-T0[345]/);
   }
   console.log('PASS T03 source chains, 30 approved patch bytes, two protected modules and the lockfile');
 };

@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T04 R1 ONLY |
+| 2A | ACTIVE — P2A-T05 R1 TECHNICAL REVIEW |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -33,7 +33,8 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P2A-T02 R3 | Owner approved cumulative T02 R1/R2/R3 for development, including all 14 exact controlled exceptions. Owner-approved acceptance is 27 MET / 4 PARTIAL for T02, 22 MET / 2 PARTIAL for R2 and 12 MET for R3. F15-01, F15-03, F15-09, F15-10 and F15-11 resolved in tested scope. |
 | P2A-T03 R1 | Historical independent verdict CORRECTION REQUIRED with 26 MET and 10 PARTIALLY MET. Six R1 candidate exceptions and final implementation approval remain pending. |
 | P2A-T03 R2 | Owner approved cumulative T03 R1/R2 for development, including 13 T03 controlled exceptions and 43 total artifacts. Original T03 acceptance 32 MET / 4 PARTIALLY MET and R2 checklist 22/22 MET. F19-04, F19-07, F19-08, F19-09 and F19-10 closed in tested scope. |
-| P2A-T04 R1 | Sheets client isolation, numeric transport and owner-approved Option B whole-import atomicity. Technical review and owner implementation approval remain pending. |
+| P2A-T04 R1 | Sheets client isolation, numeric transport and owner-approved Option B whole-import atomicity. Owner-approved for development at `0fffe63892a8ee9e8da82fd4fe313085db2a7e83`. |
+| P2A-T05 R1 | Local maintenance interlock, backup and restore submitted for technical review. Four cumulative source exceptions await review. |
 | Controlled Cutover & Evidence-Based Recovery | Owner-approved Option C. Bound historical pending rows without reliable send evidence hold the affected destination. Key absence, key membership and a newly prepared snapshot are insufficient proof. Mandatory Phase 7 release gate. |
 | Retained P2A-T02 deferrals | R2-C10 / F15-07 PARTIALLY MET, mandatory at T04/T07. R2-C14 / F15-06 PARTIALLY MET, mandatory at T07. Actual process-interrupted migration UNVERIFIED, mandatory at T07. |
 | Retained F15 dependencies | F15-02 partially met in T03 numeric transport fixtures. Mandatory T04/T07 closure remains. F15-04 mandatory at T05. F15-05 mandatory at T06. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
@@ -51,7 +52,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
 | P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | P2A-T05 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
+| Future work | P2A-T06 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -211,4 +212,16 @@ The [T04 report](P2A-T04-R1-SHEETS-CLIENT-ISOLATION-TRANSPORT-SAFETY.md) and [ac
 
 The four original T03 partial criteria remain open. AC-19 requires live destination reconciliation, AC-25 actual issued-request crash combinations, AC-26 integrated lifecycle settlement and AC-28 complete maintenance and configuration coverage. F15-02 and F19-02 retain live Sheets and T07 validation. F15-07 retains integrated handler validation at T07. F19-05 retains complete T05/T07 maintenance and configuration validation. Full F14 and F15 acceptance, Phase 2C and Phase 3 obligations, default-OFF diagnostics, the proposed 5% target, Option C and the mandatory Phase 7 controlled cutover remain in force.
 
-P2A-T05 and subsequent tasks, production migration, merge, release and deployment remain unauthorized. Independent review and implementation owner approval remain pending.
+The owner subsequently approved T04 for development and authorized T05 R1 implementation and local testing.
+
+## P2A-T05 R1 — Maintenance interlock
+
+Review baseline `0fffe63892a8ee9e8da82fd4fe313085db2a7e83` on `perf/peak-hour-optimization-v1`. The original Blueprint 1.2 PDF remained unavailable. The supplied T05 requirements and approved development records governed this work.
+
+- Maintenance IPC uses the existing lifecycle reservation. Backup creation, configuration mutations and log clearing now participate. Monitoring and exclusive mutations require restart after replacement. Cleanup preview and deletion select only old exported transactions without snapshots. VACUUM is separate so a failed optimization cannot report a committed deletion as a failed cleanup.
+- SQLite online backup, configuration and credential checks, staged migration and evidence validation precede publication. Full archives include logs and the active credential in plaintext and must be kept private. Logs are never restored. DB-only format 1 requires the same normalized configuration digest. Legacy DB-only archives undergo staged schema checks without a historical checksum. Legacy full archives lack a verified generation and are rejected.
+- Replacement refuses live pending rows or snapshots. A same-filesystem journal keeps originals until the final directory rename. Failure rolls back and reopens SQLite. Startup repeats incomplete rollback before service initialization. Successful restore requires restart. Interrupted private staging directories can remain on disk.
+- [Maintenance fixtures](../../scripts/verify-maintenance-interlock.js) cover competing operations, backup failure, cleanup rollback, protected evidence, database and credential corruption, future schema rejection, schema 1 migration, injected replacement failure and actual Linux SIGKILL after both replacements before commit. [Candidate patches and digests](../../scripts/support/p2a-t05/integrity.js) preserve the historical verification chain for startup, IPC, monitoring and maintenance.
+- F15-04 and F19-05 have isolated local evidence only. T07 integration, native Windows file locking, storage power loss, remote destination identity and all existing release gates remain open. No production access, publication, merge, release or deployment. Technical review and owner approval pending.
+
+Local validation passed on Linux with synthetic fixtures. `npm test` completed the build, renderer typecheck and 35/35 groups. The T04 `--candidate` run passed all seven groups. Frozen three-way `--require-frozen --integration` parity passed. The extended maintenance fixture also verified full restoration into a fresh data directory with a relocated credential and byte-equivalent durable records. No native Windows or production validation was performed.
