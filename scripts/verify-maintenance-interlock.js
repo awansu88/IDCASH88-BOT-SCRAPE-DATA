@@ -37,6 +37,27 @@ async function run() {
   verifyLifecycleCandidate(path.resolve(__dirname, '..'), index, 'a45323b775ce6a416c1c6459c18053a95333c6dc', source);
   assert.throws(() => verifyLifecycleCandidate(path.resolve(__dirname, '..'), index, 'a45323b775ce6a416c1c6459c18053a95333c6dc',
     source.replace('restoreJournal(appDirManager).recover();', '')), /exact P2A-T05/);
+  if (process.argv[3] === 'migration') {
+    const db = new (require('better-sqlite3'))(dirs.getDatabasePath());
+    const migration = new (service('database-migration').DatabaseMigration)(db);
+    const upgrade = migration.migrations[2].up;
+    migration.migrations[2].up = connection => {
+      upgrade(connection);
+      assert(connection.inTransaction);
+      process.kill(process.pid, 'SIGKILL');
+    };
+    await migration.migrate();
+    throw new Error('Missing migration interruption');
+  }
+  if (process.argv[3] === 'rollback') {
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      rename(from, to);
+      if (from === dirs.getConfigDir()) process.kill(process.pid, 'SIGKILL');
+    };
+    restoreJournal(dirs).recover();
+    throw new Error('Missing rollback interruption');
+  }
   await sqlite.initialize();
   if (process.argv[2]) {
     const rename = fs.renameSync;
@@ -94,7 +115,11 @@ async function run() {
   sqlite.close();
   const child = spawnSync(process.execPath, [__filename, root, full], { timeout: 15000, encoding: 'utf8' });
   assert.equal(child.signal, 'SIGKILL', child.stderr);
-  restoreJournal(dirs).recover();
+  // A second crash after moving the replacement config leaves a nonempty
+  // discard directory. Startup recreates config before replaying the journal.
+  const rollback = spawnSync(process.execPath, [__filename, root, 'rollback'], { timeout: 15000, encoding: 'utf8' });
+  assert.equal(rollback.signal, 'SIGKILL', rollback.stderr);
+  restoreJournal(new AppDirectoryManager()).recover();
   restoreJournal(dirs).recover();
   await sqlite.initialize();
   await unchanged();
@@ -119,16 +144,94 @@ async function run() {
   await assert.rejects(maintenance.restoreBackup(legacy));
   assert(sqlite.isReady());
   db.exec('UPDATE schema_version SET version=1');
+  const migrationRoot = path.join(root, 'migration');
+  process.env.PORTABLE_EXECUTABLE_DIR = migrationRoot;
+  const historical = new AppDirectoryManager();
+  process.env.PORTABLE_EXECUTABLE_DIR = root;
+  db.exec("INSERT INTO transactions(transaction_fingerprint,user_id,account_number,amount,process_date,filter_profile) VALUES ('legacy','u','n',1,'2000-01-01','p')");
+  await db.backup(historical.getDatabasePath());
+  db.exec('DELETE FROM transactions');
   db.close();
+  const crash = spawnSync(process.execPath, [__filename, migrationRoot, 'migration'], { timeout: 15000, encoding: 'utf8' });
+  assert.equal(crash.signal, 'SIGKILL', crash.stderr);
+  const recovered = new (require('better-sqlite3'))(historical.getDatabasePath());
+  try {
+    const version = () => recovered.prepare('SELECT version FROM schema_version').pluck().get();
+    assert.equal(version(), 1);
+    const prior = recovered.prepare('SELECT * FROM transactions').get();
+    assert.equal(prior.transaction_fingerprint, 'legacy');
+    await new (service('database-migration').DatabaseMigration)(recovered).migrate();
+    assert.equal(version(), 3);
+    const row = recovered.prepare('SELECT * FROM transactions').get();
+    for (const key of Object.keys(prior)) assert.equal(row[key], prior[key]);
+    assert.equal(row.spreadsheet_id, null);
+    assert.equal(row.export_status, 'pending');
+  } finally { recovered.close(); }
   fs.renameSync(dbFile + '.new', dbFile);
   await maintenance.restoreBackup(legacy);
   await sqlite.initialize();
   assert.equal(sqlite.getDb().prepare('SELECT version FROM schema_version').get().version, 3);
-  await sqlite.claimTransaction({ userName: 'fixture', exportStatus: 'pending', accountNumber: '0', amount: 1, processDate: '2001-01-01 00:00:00',
-    createdAt: '2001-01-01 00:00:00', filterProfile: 'test', transactionFingerprint: 'a'.repeat(40) }, destination);
+  // Recreate the IPC services after the restore restart boundary.
+  const current = new MaintenanceService(dirs, sqlite, config, { localDestination: () => destination }, {}, engine);
+  registerIPCHandlers({ monitoringEngine: engine, maintenanceService: current, configManager: config, appDirManager: dirs });
+  const run = lifecycle.reserve();
+  const transaction = { userName: 'fixture', exportStatus: 'pending', accountNumber: '0', amount: 1, processDate: '2001-01-01 00:00:00',
+    createdAt: '2001-01-01 00:00:00', filterProfile: 'test', transactionFingerprint: 'a'.repeat(40) };
+  await sqlite.claimTransaction(transaction, destination);
+  transaction.amount = 999;
   const intent = sqlite.durableExport().prepare(destination, 2, await sqlite.getPendingExports(destination));
+  assert.deepEqual(intent.rows[0].payload, ['fixture', 1, 'AAAAAAAA', '2001-01-01 00:00:00']);
+  const snapshotBytes = () => sqlite.getDb().prepare('SELECT payload FROM export_snapshots').pluck().get();
+  const frozen = snapshotBytes();
+  const revision = config.loadConfiguration().revision;
+  async function blocked() {
+    for (const channel of ['google:save-config', 'google:test-connection', 'config:import',
+      'maintenance:resume-reset', 'maintenance:backup-create', 'maintenance:backup-restore']) {
+      assert.match((await call(channel, full)).error, /lifecycle must be settled/, channel);
+    }
+    assert.equal(config.loadConfiguration().revision, revision);
+    assert.equal(snapshotBytes(), frozen);
+  }
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const write = lifecycle.write(async admission => {
+    entered();
+    await gate;
+    assert.throws(() => admission.check(), /closed/);
+    throw new Error('synthetic worker rejection');
+  });
+  const worker = assert.rejects(lifecycle.track(run, write), /synthetic worker rejection/);
+  await started;
+  await blocked();
+  let settled = false;
+  const stop = lifecycle.stop(() => {}, () => { settled = true; });
+  assert(run.controller.signal.aborted);
+  await blocked();
+  assert(!settled);
+  release();
+  await Promise.all([worker, stop]);
+  assert(settled);
+  assert.equal((await call('maintenance:resume-reset')).success, false);
   for (const state of ['PREPARED', 'UNRESOLVED']) {
     if (state === 'UNRESOLVED') sqlite.durableExport().transition(intent.id, state);
+    if (state === 'UNRESOLVED') {
+      const active = lifecycle.reserve();
+      const task = lifecycle.track(active, new Promise(resolve => {
+        active.controller.signal.addEventListener('abort', resolve, { once: true });
+      }));
+      let quit = false;
+      const restart = lifecycle.restart(() => {}, () => {}, () => { quit = true; });
+      assert.throws(() => lifecycle.reserve());
+      await Promise.all([restart, task]);
+      assert(quit);
+      sqlite.close();
+      await sqlite.initialize();
+      assert.equal(snapshotBytes(), frozen);
+      assert.equal(sqlite.getDb().prepare('SELECT state FROM export_intents').pluck().get(), state);
+      assert.equal((await sqlite.getPendingExports(destination)).length, 1);
+    }
     const evidence = () => ['app_state','transactions','export_snapshots','export_intents','export_intent_rows']
       .map(table => sqlite.getDb().prepare('SELECT * FROM ' + table).all());
     const before = evidence();
@@ -160,7 +263,7 @@ async function run() {
   const settings = new ConfigManager(other);
   await restored.initialize();
   try {
-    const service = new MaintenanceService(other, restored, settings, {}, {}, engine);
+    const service = new MaintenanceService(other, restored, settings, { localDestination: () => destination }, {}, engine);
     await service.restoreBackup(snapshot);
     await restored.initialize();
     const credential = settings.loadConfiguration().googleSheets.credentialJsonPath;
@@ -170,10 +273,28 @@ async function run() {
       const query = 'SELECT * FROM ' + table;
       assert.deepEqual(restored.getDb().prepare(query).all(), saved.prepare(query).all());
     }
+    // A synthetic acknowledgement exercises only the local commit boundary.
+    const store = restored.durableExport();
+    assert.throws(() => store.finalize(intent.id, destination));
+    store.acknowledge(intent.id);
+    const db = restored.getDb();
+    db.exec("CREATE TEMP TRIGGER interrupt_marker BEFORE INSERT ON app_state BEGIN SELECT RAISE(ABORT,'marker fault'); END");
+    assert.throws(() => store.finalize(intent.id, destination), /marker fault/);
+    assert.equal(db.prepare('SELECT state FROM export_intents').pluck().get(), 'ACKNOWLEDGED');
+    assert.equal(db.prepare("SELECT count(*) FROM transactions WHERE export_status='pending'").pluck().get(), 2);
+    assert.equal(await service.getResumeMarker(), null);
+    restored.close();
+    await restored.initialize();
+    for (let i = 0; i < 2; i++) restored.durableExport().finalize(intent.id, destination);
+    assert.equal(await service.getResumeMarker(), 'AAAAAAAA');
+    assert.equal(restored.getDb().prepare('SELECT payload FROM export_snapshots').pluck().get(), frozen);
+    assert.deepEqual(restored.getDb().prepare("SELECT transaction_fingerprint FROM transactions WHERE export_status='pending'").pluck().all(), ['pending']);
   } finally {
     restored.close();
     saved.close();
   }
+  await require('./support/p2a-t07/issued-write')(root);
+  console.log('PASS T07 interrupted migration and rollback, STOP, restart, restored evidence and atomic marker retry');
   console.log('PASS maintenance ownership, WAL backup, protected cleanup, failed restore, SIGKILL recovery, full restore and v1 migration');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {

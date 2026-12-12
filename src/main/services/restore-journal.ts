@@ -22,7 +22,8 @@ export function restoreJournal(dirs: AppDirectoryManager) {
     if (!fs.existsSync(root)) return;
     if (!fs.lstatSync(root).isDirectory()) throw new Error('Invalid restore journal');
     if (fs.existsSync(oldConfig)) {
-      if (fs.existsSync(config)) fs.renameSync(config, path.join(root, 'discard-config'));
+      // Startup recreates config even if a previous replay already moved it aside.
+      if (fs.existsSync(config)) fs.renameSync(config, path.join(root, 'discard-config-' + randomUUID()));
       fs.renameSync(oldConfig, config);
     }
     if (fs.existsSync(oldDb)) {
