@@ -130,9 +130,12 @@ async function filterCases(){
 }
 async function configurationCases(){
   const {FilterManager}=require(path.join(dist,'main/services/filter-manager'));
-  const manager=new FilterManager({saveFilterProfiles:async profiles=>{
-    if(profiles.length)assert.strictEqual(profiles[0].name,profile.name);
-  }});
+  let committedProfiles=[];
+  const manager=new FilterManager({loadConfiguration:()=>({filterProfiles:committedProfiles}),
+    commitConfiguration:({filterProfiles})=>{
+      if(filterProfiles.length)assert.strictEqual(filterProfiles[0].name,profile.name);
+      committedProfiles=filterProfiles;
+    }});
   const saved=await manager.createProfile(profile);assert.strictEqual(saved.name,profile.name);
   await manager.updateProfile(saved.id,{agent:profile.agent});assert.strictEqual(manager.getAllProfiles()[0].agent,profile.agent);
   await manager.deleteProfile(saved.id);await assert.rejects(()=>manager.deleteProfile(secrets[6]));check();
@@ -158,7 +161,7 @@ async function fastCases(){
     assert.strictEqual(result.terminationReason,scenario==='valid'?'MAX_SCAN_REACHED':scenario==='login'?'SESSION_EXPIRED':'UNSAFE_RESPONSE');check();
   }
 }
-const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t03-r2/integrity');
+const { hasLifecycleException, verifyLifecycleCandidate } = require('./support/p2a-t04/integrity');
 const { hasException, verifyCandidate } = require('./support/p1-t01-r2/integrity');
 // Ignore only checkout newline conversion; every other source byte remains protected.
 const normalizeNewlines=source=>source.replace(/\r\n/g,'\n');

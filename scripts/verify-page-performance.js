@@ -117,19 +117,28 @@ async function exercise(directory, dist, scenario = {}, performanceService, expo
       return { data: { values: remote.map(row => [row[options.range.includes('!D') ? 2 : 0]]) } };
     },
     async batchGetByDataFilter(options) {
-      if (scenario.r2StopOnRecoveryRead) requestedStop ??= engine.stopMonitoring();
+      if (scenario.r2StopOnRecoveryRead && options.requestBody.dataFilters[0].gridRange.startRowIndex > 0) requestedStop ??= engine.stopMonitoring();
       if (scenario.r2StartupReadFailure) throw privateError;
-      if (scenario.r2Sentinel?.stage === (options.requestBody.valueRenderOption === 'FORMULA' ? 'formula' : 'grid')) {
+      if (options.requestBody.dataFilters[0].gridRange.startRowIndex > 0
+        && scenario.r2Sentinel?.stage === (options.requestBody.valueRenderOption === 'FORMULA' ? 'formula' : 'grid')) {
         throw scenario.r2Sentinel.error;
       }
       const [filter] = options.requestBody.dataFilters;
-      assert.equal(filter.gridRange.sheetId, 0);
-      assert.equal(filter.gridRange.startColumnIndex, 1);
-      assert.equal(filter.gridRange.endColumnIndex, 5);
+      const range = filter.gridRange;
+      assert.equal(range.sheetId, 0);
+      let values;
+      if (range.startRowIndex === 0 && range.endRowIndex === 1) {
+        values = [['USER ID','AMOUNT','KEY_ID','TIME STAMP']];
+      } else if (range.startColumnIndex === 3 && range.endColumnIndex === 4) {
+        values = remote.map(row => [row[2]]);
+      } else {
+        assert.equal(range.startColumnIndex, 1);
+        assert.equal(range.endColumnIndex, 5);
+        values = remote.slice(range.startRowIndex - 1, range.endRowIndex === undefined ? undefined : range.endRowIndex - 1);
+      }
       trace.push(['durable-values-read', options]);
       return { data: { spreadsheetId: options.spreadsheetId, valueRanges: [{ dataFilters: [filter],
-        valueRange: { values: remote.slice(filter.gridRange.startRowIndex - 1, filter.gridRange.endRowIndex === undefined
-          ? undefined : filter.gridRange.endRowIndex - 1) } }] } };
+        valueRange: { values } }] } };
     },
     async batchUpdateByDataFilter(options) {
       trace.push(['durable-values-update', options]);

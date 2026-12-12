@@ -30,6 +30,7 @@ function fixture(sqlite, options = {}) {
   const remote = options.remote ?? [];
   const sheets = new GoogleSheetsService({});
   sheets.currentConfig = { spreadsheetId };
+  let metadataCalls = 0;
   let sends = 0;
   let holds = 0;
   let checks = 0;
@@ -37,7 +38,7 @@ function fixture(sqlite, options = {}) {
     if (++checks === options.closeAdmissionAt) throw new WriteAdmissionClosed();
   }, unresolved() { holds++; } };
   sheets.sheetsClient = { spreadsheets: {
-    get: async () => ({ data: metadata(options.sheetId ?? 0) }),
+    get: async () => ({ data: metadata(metadataCalls++ ? (options.sheetId ?? 0) : 0) }),
     values: {
       async batchGetByDataFilter({ requestBody }) {
         if (options.readError) throw new Error('synthetic read error');
@@ -72,7 +73,11 @@ function fixture(sqlite, options = {}) {
   } };
   const Recovery = options.Recovery ?? PendingExportRecovery;
   const recovery = new Recovery(sqlite, sheets);
-  return { remote, sheets, recover: () => recovery.recover({ force: true, destination: a, admission }),
+  let context;
+  return { remote, sheets, async recover() {
+    context ??= await sheets.verifyDestination();
+    return recovery.recover({ force: true, destination: context, admission });
+  },
     sends: () => sends, holds: () => holds };
 }
 

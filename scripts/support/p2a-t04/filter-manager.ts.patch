@@ -1,0 +1,68 @@
+diff --git a/src/main/services/filter-manager.ts b/src/main/services/filter-manager.ts
+index bbee5cb..5527b50 100644
+--- a/src/main/services/filter-manager.ts
++++ b/src/main/services/filter-manager.ts
+@@ -13,6 +13,10 @@ export class FilterManager {
+     getLogger().info(`Loaded ${this.filters.length} filter profiles`);
+   }
+   
++  useCommittedProfiles(profiles: FilterProfile[]): void {
++    this.filters = profiles;
++  }
++
+   getEnabledProfiles(): FilterProfile[] {
+     return this.filters
+       .filter(f => f.enabled)
+@@ -29,32 +33,35 @@ export class FilterManager {
+       ...profile
+     };
+     
+-    this.filters.push(newProfile);
+-    await this.configManager.saveFilterProfiles(this.filters);
++    const current = this.configManager.loadConfiguration();
++    const next = [...current.filterProfiles, newProfile];
++    this.configManager.commitConfiguration({ filterProfiles: next }, current.revision);
++    this.filters = next;
+     getLogger().info(`Created filter: ${profileTag(newProfile.name)}`);
+     
+     return newProfile;
+   }
+   
+   async updateProfile(id: string, updates: Partial<FilterProfile>): Promise<void> {
+-    const index = this.filters.findIndex(f => f.id === id);
+-    if (index === -1) throw new Error(`Filter not found: profileTag=${profileTag(id)}`);
+-    
+-    this.filters[index] = { ...this.filters[index], ...updates, id };
+-    await this.configManager.saveFilterProfiles(this.filters);
+-    getLogger().info(`Updated filter: ${profileTag(this.filters[index].name)}`);
++    const current = this.configManager.loadConfiguration();
++    const previous = current.filterProfiles.find(profile => profile.id === id);
++    if (!previous) throw new Error(`Filter not found: profileTag=${profileTag(id)}`);
++    const next = current.filterProfiles.map(profile => profile.id === id ? { ...profile, ...updates, id } : profile);
++    this.configManager.commitConfiguration({ filterProfiles: next }, current.revision);
++    this.filters = next;
++    getLogger().info(`Updated filter: ${profileTag(previous.name)}`);
+   }
+-  
++
+   async deleteProfile(id: string): Promise<void> {
+-    const index = this.filters.findIndex(f => f.id === id);
+-    if (index === -1) throw new Error(`Filter not found: profileTag=${profileTag(id)}`);
+-    
+-    const name = this.filters[index].name;
+-    this.filters.splice(index, 1);
+-    await this.configManager.saveFilterProfiles(this.filters);
+-    getLogger().info(`Deleted filter: ${profileTag(name)}`);
++    const current = this.configManager.loadConfiguration();
++    const previous = current.filterProfiles.find(profile => profile.id === id);
++    if (!previous) throw new Error(`Filter not found: profileTag=${profileTag(id)}`);
++    const next = current.filterProfiles.filter(profile => profile.id !== id);
++    this.configManager.commitConfiguration({ filterProfiles: next }, current.revision);
++    this.filters = next;
++    getLogger().info(`Deleted filter: ${profileTag(previous.name)}`);
+   }
+-  
++
+   private generateId(): string {
+     return `filter_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+   }

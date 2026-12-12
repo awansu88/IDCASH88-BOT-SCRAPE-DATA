@@ -1,0 +1,158 @@
+diff --git a/src/main/ipc-handlers.ts b/src/main/ipc-handlers.ts
+index 11f3ec5..5833486 100644
+--- a/src/main/ipc-handlers.ts
++++ b/src/main/ipc-handlers.ts
+@@ -1,3 +1,5 @@
++import { ConfigurationCommitUnknown, digestConfigurationBytes } from './services/configuration-generation';
++import { validateImportedSettings } from './services/config-manager';
+ import { ipcMain, dialog } from 'electron';
+ import { MonitoringEngine } from './services/monitoring-engine';
+ import { PlaywrightService } from './services/playwright-service';
+@@ -129,14 +131,15 @@ export function registerIPCHandlers(services: Services) {
+   ipcMain.handle('google:save-config', exclusive(async (_, sourceCredPath: string, spreadsheetId: string) => {
+     let failure = 'Export destination could not be verified.';
+     try {
+-      const destination = await services.googleSheetsService.verifyConfigurationDestination(sourceCredPath, spreadsheetId);
++      const current = services.configManager.loadConfiguration();
++      const credential = fs2.readFileSync(sourceCredPath) as Buffer;
++      const destination = await services.googleSheetsService.verifyConfigurationDestination(credential, spreadsheetId);
+       failure = 'Export destination is blocked by pending work.';
+-      services.sqliteService.assertPendingDestination(destination);
++      services.sqliteService.assertConfigurationDestination(destination);
+       failure = 'Google Sheets configuration could not be saved.';
+-      const credPath = await services.googleSheetsService.saveCredentialFile(sourceCredPath);
+       
+       const config = {
+-        credentialJsonPath: credPath,
++        credentialJsonPath: sourceCredPath,
+         spreadsheetId,
+         worksheetName: 'MASTER' as const,
+         serviceAccountEmail: '',
+@@ -148,9 +151,10 @@ export function registerIPCHandlers(services: Services) {
+         lastError: null
+       };
+       
+-      await services.configManager.saveGoogleSheetsConfig(config);
++      services.configManager.commitConfiguration({ googleSheets: config }, current.revision, credential);
+       return { success: true };
+-    } catch {
++    } catch (error) {
++      if (error instanceof ConfigurationCommitUnknown) failure = error.message;
+       logger.warn(failure);
+       return { success: false, error: failure };
+     }
+@@ -158,25 +162,28 @@ export function registerIPCHandlers(services: Services) {
+   
+   ipcMain.handle('google:test-connection', exclusive(async (_, credPath: string, spreadsheetId: string) => {
+     try {
+-      const result = await services.googleSheetsService.testConnection(credPath, spreadsheetId,
+-        destination => services.sqliteService.assertPendingDestination(destination));
++      const current = services.configManager.loadConfiguration();
++      const credential = fs2.readFileSync(credPath) as Buffer;
++      const result = await services.googleSheetsService.testConnection(credential, spreadsheetId,
++        destination => services.sqliteService.assertConfigurationDestination(destination));
+       
+       if (result.success) {
+-        const config = await services.configManager.loadGoogleSheetsConfig();
+-        if (config?.spreadsheetId === spreadsheetId) {
++        const config = current.googleSheets;
++        if (config?.spreadsheetId === spreadsheetId
++          && digestConfigurationBytes(credential) === digestConfigurationBytes(fs2.readFileSync(config.credentialJsonPath))) {
+           config.isConnected = true;
+           config.headersValidated = true;
+           config.spreadsheetTitle = result.spreadsheetTitle || null;
+           config.serviceAccountEmail = result.serviceAccountEmail || '';
+           config.lastConnectionTest = new Date();
+           config.lastError = null;
+-          await services.configManager.saveGoogleSheetsConfig(config);
++          services.configManager.commitConfiguration({ googleSheets: config }, current.revision, credential);
+         }
+       }
+       
+       return { success: true, data: result };
+-    } catch {
+-      const failure = 'Google Sheets connection settings could not be updated.';
++    } catch (error) {
++      const failure = error instanceof ConfigurationCommitUnknown ? error.message : 'Google Sheets connection settings could not be updated.';
+       logger.warn(failure);
+       return { success: false, error: failure };
+     }
+@@ -194,7 +201,7 @@ export function registerIPCHandlers(services: Services) {
+   // Filters
+   ipcMain.handle('filters:get-all', async () => {
+     try {
+-      return { success: true, data: services.filterManager.getAllProfiles() };
++      return { success: true, data: await services.configManager.loadFilterProfiles() };
+     } catch (error: any) {
+       return { success: false, error: error.message };
+     }
+@@ -319,7 +326,10 @@ export function registerIPCHandlers(services: Services) {
+   ipcMain.handle('reset:cached-metadata', wrap(() => reset.resetCachedMetadata()));
+   ipcMain.handle('reset:panel-session',   exclusive(wrap(() => reset.resetPanelSession())));
+   ipcMain.handle('reset:local-config',    exclusive(wrap(() => reset.resetLocalConfig())));
+-  ipcMain.handle('reset:full',            exclusive(wrap1<{ keepFilterProfiles: boolean; keepGoogleConfig: boolean }>(async (opts) => reset.resetFull(opts))));
++  ipcMain.handle('reset:full',            exclusive(wrap1<{ keepFilterProfiles: boolean; keepGoogleConfig: boolean }>(async (opts) => {
++    if (!opts.keepGoogleConfig) services.sqliteService.assertBackupRestoreSafe();
++    return reset.resetFull(opts);
++  })));
+ 
+   // --- Filter Options (Bank / Payment dropdowns) ------------
+   const cachePath = services.appDirManager.getFilterOptionsCachePath();
+@@ -371,12 +381,8 @@ export function registerIPCHandlers(services: Services) {
+       filters: [{ name: 'JSON', extensions: ['json'] }]
+     });
+     if (res.canceled || !res.filePath) throw new Error('Export canceled');
+-    const payload = {
+-      exportedAt: new Date().toISOString(),
+-      appConfig: await services.configManager.loadAppConfig(),
+-      filterProfiles: await services.configManager.loadFilterProfiles(),
+-      googleSheets: await services.configManager.loadGoogleSheetsConfig(),
+-    };
++    const { appConfig, filterProfiles, googleSheets } = services.configManager.loadConfiguration();
++    const payload = { exportedAt: new Date().toISOString(), appConfig, filterProfiles, googleSheets };
+     fs2.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
+     return { path: res.filePath };
+   }));
+@@ -388,19 +394,33 @@ export function registerIPCHandlers(services: Services) {
+     if (res.canceled || !res.filePaths[0]) throw new Error('Import canceled');
+     let failure = 'Configuration import could not be read.';
+     try {
+-      const payload = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
+-      if (payload.googleSheets) {
++      const payload: unknown = JSON.parse(fs2.readFileSync(res.filePaths[0], 'utf8'));
++      // Existing exports represent an unconfigured Sheets component as null.
++      if (payload && typeof payload === 'object' && 'googleSheets' in payload && payload.googleSheets === null) {
++        delete payload.googleSheets;
++      }
++      validateImportedSettings(payload);
++      const current = services.configManager.loadConfiguration();
++      const { appConfig, filterProfiles, googleSheets } = payload;
++      let credential: Buffer | undefined;
++      if (googleSheets) {
+         failure = 'Imported export destination could not be verified.';
+-        const { credentialJsonPath, spreadsheetId } = payload.googleSheets;
+-        const destination = await services.googleSheetsService.verifyConfigurationDestination(credentialJsonPath, spreadsheetId);
++        const { credentialJsonPath, spreadsheetId } = googleSheets;
++        credential = fs2.readFileSync(credentialJsonPath) as Buffer;
++        const destination = await services.googleSheetsService.verifyConfigurationDestination(credential, spreadsheetId);
+         failure = 'Imported export destination is blocked by pending work.';
+-        services.sqliteService.assertPendingDestination(destination);
++        services.sqliteService.assertConfigurationDestination(destination);
+       }
+       failure = 'Configuration import persistence failed.';
+-      if (payload.appConfig) await services.configManager.saveAppConfig(payload.appConfig);
+-      if (payload.filterProfiles) await services.configManager.saveFilterProfiles(payload.filterProfiles);
+-      if (payload.googleSheets) await services.configManager.saveGoogleSheetsConfig(payload.googleSheets);
+-    } catch {
++      services.configManager.commitConfiguration({
++        ...(appConfig && { appConfig: services.configManager.prepareAppConfig(appConfig) }), ...(filterProfiles && { filterProfiles }),
++        ...(googleSheets && { googleSheets: { ...googleSheets, worksheetName: 'MASTER', isConnected: false,
++          headersValidated: false, headersInitialized: false, serviceAccountEmail: '',
++          spreadsheetTitle: null, lastConnectionTest: null, lastError: null } }),
++      }, current.revision, credential);
++      if (filterProfiles) services.filterManager.useCommittedProfiles(filterProfiles);
++    } catch (error) {
++      if (error instanceof ConfigurationCommitUnknown) failure = error.message;
+       logger.warn(failure);
+       throw new Error(failure);
+     }

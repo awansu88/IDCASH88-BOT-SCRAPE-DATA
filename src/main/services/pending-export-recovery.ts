@@ -58,7 +58,8 @@ export class PendingExportRecovery {
   private async drain(batchSize: number, admission?: WriteAdmission, destination?: ExportDestination): Promise<PendingRecoveryResult> {
     if (this.sqliteService.usesDurableExport?.()) {
       if (!destination) throw new DurableExportHold();
-      return this.drainDurably(batchSize, admission, destination);
+      return this.googleSheetsService.withExportContext(destination,
+        () => this.drainDurably(batchSize, admission, destination));
     }
     const startedAt = this.now();
     const logger = getLogger();

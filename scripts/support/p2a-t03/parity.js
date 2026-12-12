@@ -34,14 +34,16 @@ async function parity(temporary, approved) {
     { mode: 'FAST', strategy: 'PER_PAGE', profiles: 3 },
     { mode: 'AUTO', strategy: 'BATCHED', profiles: 3 },
     { mode: 'LEGACY', strategy: 'PER_PAGE', profiles: 1 },
+    { mode: 'LEGACY', strategy: 'BATCHED', profiles: 3 },
   ];
   for (const fixture of fixtures) {
     const options = { ...fixture, destinationStartup: true, strictRun: true, destinationScope: {}, traceSqlite: true, workload: { profiles: fixture.profiles } };
-    const reference = await exercise(path.join(temporary, fixture.mode + '-approved'), preceding, options);
+    const name = fixture.mode + '-' + fixture.strategy;
+    const reference = await exercise(path.join(temporary, name + '-approved'), preceding, options);
     assert.equal(reference.business.failure, undefined);
     assert(reference.business.rows.length > 0);
     for (let bits = 0; bits < 8; bits++) {
-      const directory = path.join(temporary, fixture.mode + '-' + bits);
+      const directory = path.join(temporary, name + '-' + bits);
       const candidate = await exercise(directory, current, options, ...services(bits, directory));
       assert.equal(candidate.business.failure, undefined);
       for (const field of ['rows', 'marker', 'remote']) {

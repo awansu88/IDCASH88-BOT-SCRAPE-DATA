@@ -149,6 +149,13 @@ export class SQLiteService {
     if (this.requireDestination && this.durableExport().hasHistoricalPending()) throw new DurableExportHold();
   }
 
+  assertConfigurationDestination(destination: ExportDestination): void {
+    this.assertPendingDestination(destination);
+    if (this.durableExport().hasHistoricalPending() || this.durableExport().active(destination)) {
+      throw new DurableExportHold();
+    }
+  }
+
   assertPendingDestination(destination: ExportDestination): void {
     assertDestination(destination);
     if (!this.db) throw new Error('Database not initialized');

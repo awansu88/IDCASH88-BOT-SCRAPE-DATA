@@ -1,0 +1,9 @@
+34725d0e44e826207928f4ec34406f8ff47ee91ddeb3f9c357b1f20e5ce81a14  scripts/support/p2a-t04/config-manager.ts.patch
+4a2bf5448845684b893d2c572f7a7f04f824e8be91abab1a6f1596e1f7b74092  scripts/support/p2a-t04/filter-manager.ts.patch
+49f12c587e70aac42056326b8b23409366435eba69393cc4b4fff21f606c6029  scripts/support/p2a-t04/google-sheets-service.ts.patch
+b219c8f532945f12c2a6fd7d1cf4b7bd0ee94678da1351d124af96ce4f021bd1  scripts/support/p2a-t04/ipc-handlers.ts.patch
+0e42970c3e57c701824da28f742f32a19d7ad1192e2abc0fb88d1e40d4fe506a  scripts/support/p2a-t04/maintenance-service.ts.patch
+b98f1163586ff5fd0b4881f2b0ee2f8118904f599a781938f43ad2e431797d76  scripts/support/p2a-t04/monitoring-engine.ts.patch
+43ceb579d4ae194685dc3f1603d06ea71b9b8df341f9f349a4493ab17eafaf23  scripts/support/p2a-t04/pending-export-recovery.ts.patch
+f03560b591efc01aed4a9b6b25ef241626a7f9489f0c00e1c64893df61d5bad7  scripts/support/p2a-t04/reset-service.ts.patch
+ff4dc85600ec5a4c8c6c50a8c7cb1efb1de2c0197c6645fb50ca83d76643780d  scripts/support/p2a-t04/sqlite-service.ts.patch

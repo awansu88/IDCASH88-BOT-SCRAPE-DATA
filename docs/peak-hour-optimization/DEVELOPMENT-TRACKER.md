@@ -7,7 +7,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | 0 | COMPLETED — static source audit only |
 | 0A | COMPLETED — P0A-T01 R1 |
 | 1 | OWNER-APPROVED QUALIFIED COMPLETION |
-| 2A | ACTIVE — P2A-T03 R2 ONLY |
+| 2A | ACTIVE — P2A-T04 R1 ONLY |
 | 2B | NOT STARTED |
 | 2C | NOT STARTED |
 | 3 | NOT STARTED |
@@ -32,7 +32,8 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P2A-T02 R2 | Historical independent verdict CONDITIONAL PASS. The owner authorized R3 correction. Final implementation approval was not granted. The thirteen R1/R2 patches initially awaited approval. The owner subsequently approved them for development with T02 R3. |
 | P2A-T02 R3 | Owner approved cumulative T02 R1/R2/R3 for development, including all 14 exact controlled exceptions. Owner-approved acceptance is 27 MET / 4 PARTIAL for T02, 22 MET / 2 PARTIAL for R2 and 12 MET for R3. F15-01, F15-03, F15-09, F15-10 and F15-11 resolved in tested scope. |
 | P2A-T03 R1 | Historical independent verdict CORRECTION REQUIRED with 26 MET and 10 PARTIALLY MET. Six R1 candidate exceptions and final implementation approval remain pending. |
-| P2A-T03 R2 | Targeted durable evidence, startup admission, causal parity, accounting and sanitization correction. Independent review and implementation owner approval remain pending. |
+| P2A-T03 R2 | Owner approved cumulative T03 R1/R2 for development, including 13 T03 controlled exceptions and 43 total artifacts. Original T03 acceptance 32 MET / 4 PARTIALLY MET and R2 checklist 22/22 MET. F19-04, F19-07, F19-08, F19-09 and F19-10 closed in tested scope. |
+| P2A-T04 R1 | Sheets client isolation, numeric transport and owner-approved Option B whole-import atomicity. Technical review and owner implementation approval remain pending. |
 | Controlled Cutover & Evidence-Based Recovery | Owner-approved Option C. Bound historical pending rows without reliable send evidence hold the affected destination. Key absence, key membership and a newly prepared snapshot are insufficient proof. Mandatory Phase 7 release gate. |
 | Retained P2A-T02 deferrals | R2-C10 / F15-07 PARTIALLY MET, mandatory at T04/T07. R2-C14 / F15-06 PARTIALLY MET, mandatory at T07. Actual process-interrupted migration UNVERIFIED, mandatory at T07. |
 | Retained F15 dependencies | F15-02 partially met in T03 numeric transport fixtures. Mandatory T04/T07 closure remains. F15-04 mandatory at T05. F15-05 mandatory at T06. F15-08 mandatory Phase 3 revalidation. Full F15 remains pending. |
@@ -50,7 +51,7 @@ Blueprint Revision 1.2, dated December 10, 2026.
 | P1-21 | Partial. Duplicate sink byte-length scans isolated. Relative attribution across the remaining contributors is unverified. |
 | P1-22 | Interpretation guide updated with Windows activation, paths and safe collection. |
 | P1-15 | Tracker corrected here. Earlier sections are historical snapshots and do not supersede these later owner decisions. |
-| Future work | P2A-T04 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
+| Future work | P2A-T05 and subsequent tasks, P2A-T01 R3, P1-T04 R3, production migration, merge, release and deployment require separate authorization. |
 
 ## Historical checkpoint records
 
@@ -202,3 +203,12 @@ Technical review and implementation owner approval remain pending. P2A-T04, Phas
 The [R2 correction report](P2A-T03-R2-DURABLE-EVIDENCE-INTEGRITY-RECOVERY-GATE.md) and [acceptance matrices](evidence/P2A-T03-R2/ASSESSMENT.md) retain the R1 reproductions and R2 execution. F19-01 is a documented conservative single-destination limitation. F19-02 remains mandatory at T04/T07 and for live pre-release validation. F19-03 actual issued-request crash combinations remain mandatory at T07. F19-05 maintenance and configuration validation remains mandatory at T04/T05/T07. F19-06 remains Phase 2C optimization input and mandatory Phase 3 measurement, including full B:E amplification, placement, metadata, SQLite statements, storage growth, startup integrity validation and sustained PER_PAGE performance.
 
 Option C and the mandatory Phase 7 controlled cutover remain in force. Full F14 and F15 acceptance remain pending. P2A-T04, subsequent tasks, production migration, merge, release and deployment remain unauthorized.
+
+
+## P2A-T04 R1
+
+The [T04 report](P2A-T04-R1-SHEETS-CLIENT-ISOLATION-TRANSPORT-SAFETY.md) and [acceptance matrices](evidence/P2A-T04-R1/ASSESSMENT.md) record the original partial-import reproduction and owner-approved Option B. App, filter, Sheets and credential components publish through one shared commit. Native Windows recovery remains mandatory before release. Legacy full backup and restore for committed generations remain guarded until T05.
+
+The four original T03 partial criteria remain open. AC-19 requires live destination reconciliation, AC-25 actual issued-request crash combinations, AC-26 integrated lifecycle settlement and AC-28 complete maintenance and configuration coverage. F15-02 and F19-02 retain live Sheets and T07 validation. F15-07 retains integrated handler validation at T07. F19-05 retains complete T05/T07 maintenance and configuration validation. Full F14 and F15 acceptance, Phase 2C and Phase 3 obligations, default-OFF diagnostics, the proposed 5% target, Option C and the mandatory Phase 7 controlled cutover remain in force.
+
+P2A-T05 and subsequent tasks, production migration, merge, release and deployment remain unauthorized. Independent review and implementation owner approval remain pending.
